@@ -1,0 +1,62 @@
+"""CLI : python -m turf.cli {collect,predict,results,train,export,daily,nightly,backfill,demo}"""
+from __future__ import annotations
+import argparse, datetime as dt, json, logging, sys
+from zoneinfo import ZoneInfo
+from . import db, config, engine, export, feedback, training
+
+TODAY = lambda: dt.datetime.now(ZoneInfo("Europe/Paris")).date().isoformat()
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(prog="turf")
+    ap.add_argument("cmd", choices=["collect", "predict", "results", "train", "export", "daily", "nightly", "backfill", "demo"])
+    ap.add_argument("--date", default=None)
+    ap.add_argument("--days", type=int, default=30)
+    ap.add_argument("--no-history", action="store_true")
+    a = ap.parse_args(argv)
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(message)s")
+    conn = db.connect()
+    day = a.date or TODAY()
+
+    def pmu():
+        from .collect import pmu as m
+        return m
+
+    def collect_all(d, history=True):
+        from .collect import sources
+        return sources.collect_all(conn, d, history)
+
+    if a.cmd == "collect":
+        print(collect_all(day, history=not a.no_history))
+    elif a.cmd == "predict" or a.cmd == "export":
+        print({"races_exported": export.export_day(conn, day)}); export.export_stats(conn)
+    elif a.cmd == "results":
+        print(pmu().collect_results(conn, day))
+    elif a.cmd == "train":
+        for d in config.DISCIPLINES:
+            print(training.train(conn, d))
+    elif a.cmd == "daily":                       # matin : programme -> pronostics -> JSON
+        print(collect_all(day)); print({"races_exported": export.export_day(conn, day)}); export.export_stats(conn)
+    elif a.cmd == "nightly":                     # soir : arrivées -> auto-correction -> ré-entraînement
+        for d in (day, (dt.date.fromisoformat(day) - dt.timedelta(days=1)).isoformat()):
+            print(pmu().collect_results(conn, d))
+        for d in config.DISCIPLINES:
+            print(feedback.recalibrate_temperature(conn, d))
+        if dt.date.fromisoformat(day).weekday() == 6:   # ré-entraînement GBM le dimanche
+            for d in config.DISCIPLINES:
+                print(training.train(conn, d))
+        export.export_day(conn, day); export.export_stats(conn)
+    elif a.cmd == "backfill":                    # amorçage : N derniers jours (résultats + historiques)
+        for i in range(a.days, 0, -1):
+            d = (dt.date.fromisoformat(day) - dt.timedelta(days=i)).isoformat()
+            print(collect_all(d, history=not a.no_history)); print(len(pmu().collect_results(conn, d)))
+    elif a.cmd == "demo":                        # données fictives pour voir l'app sans réseau
+        from . import synthetic
+        for i, disc in enumerate(config.DISCIPLINES, 1):
+            synthetic.simulate(conn, disc, days=40, races_per_day=3, predict_from=30, start="2025-03-01", reunion=i)
+        d = conn.execute("SELECT MAX(date) FROM races").fetchone()[0]
+        print({"demo_date": d, "races": export.export_day(conn, d, predict=False)}); export.export_stats(conn)
+
+
+if __name__ == "__main__":
+    main()

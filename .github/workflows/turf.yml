@@ -1,0 +1,49 @@
+name: turf
+on:
+  schedule:
+    - cron: "30 5 * * *"     # matin (≈07h30 Paris) : programme -> pronostics -> publication
+    - cron: "45 21 * * *"    # soir : arrivées -> auto-correction -> ré-entraînement -> publication
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "daily | nightly | backfill"
+        default: "daily"
+permissions: {contents: write, pages: write, id-token: write}
+concurrency: {group: turf, cancel-in-progress: false}
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    environment: {name: github-pages, url: "${{ steps.deploy.outputs.page_url }}"}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Restaurer la base (branche orpheline "data")
+        run: |
+          mkdir -p data
+          git fetch origin data 2>/dev/null && {
+            git show FETCH_HEAD:turf.sqlite.gz | gunzip > data/turf.sqlite || rm -f data/turf.sqlite
+            git show FETCH_HEAD:models.tgz | tar xz -C data || true
+          } || echo "première exécution : base vide"
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12", cache: pip, cache-dependency-path: backend/requirements.txt}
+      - run: pip install -r backend/requirements.txt
+      - name: Exécuter
+        working-directory: backend
+        env: {TURF_DB: "${{ github.workspace }}/data/turf.sqlite"}
+        run: |
+          MODE="${{ github.event.inputs.mode }}"
+          [ -z "$MODE" ] && { [ "${{ github.event.schedule }}" = "45 21 * * *" ] && MODE=nightly || MODE=daily; }
+          python -m turf.cli "$MODE" $( [ "$MODE" = backfill ] && echo "--days 45" )
+      - name: Sauvegarder la base (1 seul commit orphelin = pas de croissance de l'historique git)
+        run: |
+          python - <<'PY'
+          import sqlite3; c=sqlite3.connect("data/turf.sqlite"); c.execute("PRAGMA wal_checkpoint(TRUNCATE)"); c.close()
+          PY
+          gzip -kf data/turf.sqlite; [ -d data/models ] && tar czf data/models.tgz -C data models || true
+          git config user.name "turf-bot"; git config user.email "turf-bot@users.noreply.github.com"
+          git worktree add --detach /tmp/dw && cd /tmp/dw && git checkout --orphan data && git rm -rf . -q
+          cp "$GITHUB_WORKSPACE"/data/turf.sqlite.gz . ; cp "$GITHUB_WORKSPACE"/data/models.tgz . 2>/dev/null || true
+          git add -A && git commit -qm "data $(date -u +%F)" && git push -f origin data
+      - uses: actions/upload-pages-artifact@v3
+        with: {path: web}
+      - id: deploy
+        uses: actions/deploy-pages@v4

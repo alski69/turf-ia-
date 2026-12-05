@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0f3d2e">
+<title>Turf IA — pronostics hippiques</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.svg">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <h1>🏇 Turf IA</h1>
+  <span id="date" class="sub"></span>
+</header>
+<nav id="tabs">
+  <button data-d="PLAT" class="on">Plat</button>
+  <button data-d="ATTELE">Attelé</button>
+  <button data-d="MONTE">Monté</button>
+  <button data-d="OBSTACLE">Obstacle</button>
+  <button data-d="BILAN">Bilan</button>
+</nav>
+<main id="app" aria-live="polite">Chargement…</main>
+<footer>Pronostics statistiques, sans garantie de gain. Jouer comporte des risques : endettement, dépendance. Interdit aux moins de 18 ans — 09 74 75 13 13 (appel non surtaxé).</footer>
+<script src="app.js"></script>
+</body>
+</html>

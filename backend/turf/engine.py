@@ -1,0 +1,123 @@
+"""Moteur prédictif : heuristique experte (poids auto-ajustés) + Gradient Boosting, mélange géométrique."""
+from __future__ import annotations
+import gzip, json, math, pickle, zlib, datetime as dt
+import numpy as np
+from . import config, db
+from .disciplines import SPECS, LABELS
+from .features import build_raw, standardize, race_inputs
+
+DEFAULT_T = 5.0
+MODEL_DIR = config.DB_PATH.parent / "models"
+_cache = {}
+
+
+def feature_names(disc):
+    return sorted(SPECS[disc]["weights"])
+
+
+def get_weights(conn, disc):
+    w = dict(SPECS[disc]["weights"])
+    w.update(db.get_state(conn, disc, "weights", {}))
+    return w
+
+
+def get_T(conn, disc):
+    return db.get_state(conn, disc, "temperature", DEFAULT_T)
+
+
+def softmax(scores, T):
+    a = np.array(scores, float) / T
+    a -= a.max()
+    e = np.exp(a)
+    return e / e.sum()
+
+
+def gbm_matrix(disc, race, z, nums):
+    names = feature_names(disc)
+    n = len(nums)
+    ctx = [n, (race.get("distance") or 0) / 1000.0, race.get("going_score") if race.get("going_score") is not None else 0.3]
+    return np.array([[z[k][f] for f in names] + ctx for k in nums], float)
+
+
+def load_gbm(disc):
+    path = MODEL_DIR / f"{disc}.pkl.gz"
+    if not path.exists():
+        return None
+    m = path.stat().st_mtime
+    if disc not in _cache or _cache[disc][0] != m:
+        with gzip.open(path, "rb") as f:
+            _cache[disc] = (m, pickle.load(f))
+    return _cache[disc][1]
+
+
+def top3_probs(p, seed, sims=6000):
+    """Probabilité d'arriver dans les 3 premiers sous Plackett-Luce (astuce de Gumbel)."""
+    rng = np.random.default_rng(zlib.crc32(seed.encode()))
+    g = -np.log(-np.log(rng.random((sims, len(p)))))
+    order = np.argsort(-(np.log(p + 1e-12) + g), axis=1)[:, :3]
+    return np.bincount(order.ravel(), minlength=len(p)) / sims
+
+
+def analyse_race(conn, race_id, store=True, use_gbm=True):
+    race, runners = race_inputs(conn, race_id)
+    disc = race["discipline"]
+    if len(runners) < 3:
+        return None
+    raw, lines = build_raw(conn, race, runners)
+    names = feature_names(disc)
+    z, quality = standardize(raw, names)
+    nums = [r["num"] for r in runners]
+    W, T = get_weights(conn, disc), get_T(conn, disc)
+    heur = np.array([sum(W[k] * z[n][k] for k in names) for n in nums])
+    p_h = softmax(heur, T)
+    p, p_g, alpha = p_h, None, 0.0
+    model = load_gbm(disc) if use_gbm else None
+    if model is not None:
+        alpha = db.get_state(conn, disc, "gbm_alpha", 0.0)
+        raw_g = model.predict_proba(gbm_matrix(disc, race, z, nums))[:, 1]
+        p_g = raw_g / raw_g.sum()
+        if alpha > 0:
+            lp = alpha * np.log(p_g + 1e-9) + (1 - alpha) * np.log(p_h + 1e-9)
+            p = np.exp(lp - lp.max()); p /= p.sum()
+    t3 = top3_probs(p, race_id)
+    order = np.argsort(-p)
+    rank = {nums[i]: r + 1 for r, i in enumerate(order)}
+    nrun = len(nums)
+    mkt = {}
+    inv = {r["num"]: 1 / r["odds"] for r in runners if r.get("odds")}
+    if len(inv) == nrun:
+        s = sum(inv.values()); mkt = {k: v / s for k, v in inv.items()}
+    out, bases = [], 0
+    for i, r in enumerate(runners):
+        n = r["num"]
+        qn = min(1.0, quality[n] / 0.8)
+        conf = min(95.0, 100 * t3[i] * (0.55 + 0.45 * qn))
+        value = p[i] / mkt[n] if n in mkt else None
+        role = None
+        if rank[n] <= 2 and p[i] >= 1.5 / nrun and bases < 2:
+            role, bases = "BASE", bases + 1
+        elif rank[n] <= 6 and (p[i] >= 0.8 / nrun) and ((value or 0) >= 1.1 or (r.get("odds") or 0) >= 8):
+            role = "OUTSIDER"
+        elif ((r.get("odds") or 0) >= 20 or (not r.get("odds") and rank[n] > nrun / 2)) and t3[i] >= 0.85 * 3 / nrun:
+            role = "TOCARD"
+        contrib = sorted(((W[k] * z[n][k], k) for k in names), reverse=True)
+        pos = [LABELS.get(k, k) for c, k in contrib[:3] if c > 0.15]
+        neg = [LABELS.get(k, k) for c, k in contrib[::-1][:2] if c < -0.25]
+        out.append({"num": n, "name": r["name"], "jockey": r.get("jockey"), "odds": r.get("odds"),
+                    "p_win": float(p[i]), "p_top3": float(t3[i]), "confidence": float(conf), "rank": rank[n],
+                    "role": role, "value": value, "heur": float(heur[i]),
+                    "gbm_p": float(p_g[i]) if p_g is not None else None,
+                    "pros": pos, "cons": neg, "z": z[n], "quality": quality[n]})
+    out.sort(key=lambda d: d["rank"])
+    version = f"{dt.date.today().isoformat()}-a{alpha:.2f}"
+    if store:
+        now = dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")
+        for d in out:
+            db.upsert(conn, "predictions", {
+                "race_id": race_id, "num": d["num"], "model_version": version, "p_win": d["p_win"],
+                "p_top3": d["p_top3"], "confidence": d["confidence"], "rank": d["rank"], "role": d["role"],
+                "heur_score": d["heur"], "gbm_p": d["gbm_p"], "z_json": json.dumps(d["z"]),
+                "reasons_json": json.dumps({"pros": d["pros"], "cons": d["cons"]}), "created_at": now})
+        conn.commit()
+    return {"race": race, "runners": out, "lines": lines["direct"][:40], "model": {"version": version, "gbm_alpha": alpha,
+            "temperature": T}}

@@ -1,0 +1,258 @@
+"""Connecteur API PMU « turfinfo » (JSON non documenté officiellement, utilisé par le site/l'app PMU).
+Les parseurs sont des fonctions pures, tolérantes aux champs absents : un champ qui change ne casse pas
+tout le pipeline, il dégrade juste une feature. À VALIDER sur le premier run réel (voir tests/fixtures)."""
+from __future__ import annotations
+import datetime as dt, json, logging, re, time
+import requests
+from requests.adapters import HTTPAdapter
+from urllib3.util.retry import Retry
+from .. import config, db, feedback
+from ..config import norm_discipline, horse_key, going_score
+
+log = logging.getLogger("turf.pmu")
+SLEEP = 0.15
+
+
+def _session():
+    s = requests.Session()
+    s.headers["User-Agent"] = "turf-ia/1.0 (open-source research)"
+    s.headers["Accept"] = "application/json"
+    s.mount("https://", HTTPAdapter(max_retries=Retry(total=4, backoff_factor=1.2,
+            status_forcelist=(429, 500, 502, 503, 504), allowed_methods=("GET",))))
+    return s
+
+
+SESSION = _session()
+
+
+def get_json(path):
+    r = SESSION.get(f"{config.PMU_BASE}{path}", timeout=25)
+    if r.status_code == 404:
+        return None
+    r.raise_for_status()
+    time.sleep(SLEEP)
+    return r.json()
+
+
+# ------------------------------------------------------------------ utilitaires de parsing
+def _kg(x):
+    if x in (None, ""):
+        return None
+    x = float(x)
+    return x / 10.0 if x > 150 else x          # l'API exprime parfois en dixièmes de kg
+
+
+def _rk_seconds(x):
+    """réduction kilométrique : ms (ex 74500), secondes ou texte 1'14\"5 -> secondes/km."""
+    if x in (None, "", 0):
+        return None
+    if isinstance(x, (int, float)):
+        return x / 1000.0 if x > 1000 else float(x)
+    m = re.match(r"\s*(\d+)'(\d+)\"?(\d*)", str(x))
+    if m:
+        frac = float("0." + m.group(3)) if m.group(3) else 0.0
+        return int(m.group(1)) * 60 + int(m.group(2)) + frac
+    return None
+
+
+_MARGIN_WORDS = {"NEZ": 0.05, "CTE": 0.1, "CT": 0.1, "COURTE TETE": 0.1, "TETE": 0.2, "T": 0.2,
+                 "CE": 0.25, "COURTE ENCOLURE": 0.25, "ENCOLURE": 0.3, "E": 0.3, "ENC": 0.3}
+
+
+def parse_margin(s):
+    """'1 L 1/2' -> 1.5 ; '3/4' -> .75 ; 'Tête' -> .2 ; None si inconnu (ex 'ALL', distancé)."""
+    if s is None:
+        return None
+    if isinstance(s, (int, float)):
+        return float(s)
+    t = re.sub(r"[^A-Z0-9/ .,]", "", str(s).upper().replace("É", "E").replace("Ê", "E")).strip()
+    if t in _MARGIN_WORDS:
+        return _MARGIN_WORDS[t]
+    tot, ok = 0.0, False
+    for tok in re.findall(r"\d+/\d+|\d+[.,]?\d*", t):
+        if "/" in tok:
+            a, b = tok.split("/"); tot += int(a) / int(b)
+        else:
+            tot += float(tok.replace(",", "."))
+        ok = True
+    return tot if ok else None
+
+
+def _incident_code(txt):
+    t = str(txt or "").upper()
+    if not t:
+        return "OK"
+    if "TOMB" in t or "DESARCON" in t:
+        return "TOMBE"
+    if "ARRET" in t or "REFUS" in t:
+        return "ARRET"
+    return "DQ"
+
+
+_SHOES = {"DEFERRE_ANTERIEURS_POSTERIEURS": "D4", "DEFERRE_ANTERIEURS": "DA", "DEFERRE_POSTERIEURS": "DP",
+          "DEFERRE_4": "D4"}
+
+
+def _date_iso(ms):
+    return dt.datetime.fromtimestamp(ms / 1000, dt.timezone.utc).date().isoformat() if ms else None
+
+
+# ------------------------------------------------------------------ parseurs purs
+def parse_programme(js, date_iso):
+    out = []
+    reunions = ((js or {}).get("programme") or {}).get("reunions") or []
+    for ru in reunions:
+        rnum = ru.get("numOfficiel") or ru.get("numExterne")
+        hip = (ru.get("hippodrome") or {})
+        hippo = (hip.get("libelleCourt") or hip.get("libelleLong") or "").upper()
+        meteo = ru.get("meteo") or {}
+        for c in ru.get("courses") or []:
+            disc = norm_discipline(c.get("discipline") or c.get("specialite"))
+            if not disc:
+                continue
+            txt = " ".join(str(c.get(k) or "") for k in ("conditions", "libelle", "parcours")).upper()
+            going = (c.get("penetrometre") or {}).get("intitule") or c.get("etatTerrain") or ""
+            corde = str(c.get("corde") or "")
+            out.append({
+                "race_id": f"{date_iso.replace('-', '')}_R{rnum}_C{c.get('numOrdre') or c.get('numExterne')}",
+                "date": date_iso, "reunion": rnum, "course": c.get("numOrdre") or c.get("numExterne"),
+                "hippodrome": hippo, "name": c.get("libelle"), "discipline": disc, "distance": c.get("distance"),
+                "track_type": c.get("typePiste"), "going": going, "going_score": going_score(going or c.get("typePiste")),
+                "corde": "GAUCHE" if "GAUCHE" in corde.upper() else "DROITE" if "DROITE" in corde.upper() else None,
+                "start_mode": ("AUTOSTART" if "AUTOSTART" in txt else "VOLTE") if disc == "ATTELE" else "NA",
+                "prize": c.get("montantPrix"), "nb_runners": c.get("nombreDeclaresPartants"),
+                "start_ts": c.get("heureDepart"), "weather_json": json.dumps(meteo) if meteo else None,
+                "conditions": (c.get("conditions") or "")[:500],
+                "_arrival": c.get("ordreArrivee") or [], "_statut": c.get("categorieStatut") or c.get("statut")})
+    return out
+
+
+def parse_participants(js, race):
+    rows = []
+    for p in (js or {}).get("participants") or []:
+        nom = p.get("nom")
+        if not nom or p.get("numPmu") is None:
+            continue
+        disc = race["discipline"]
+        w = p.get("poidsConditionMonte") if disc == "MONTE" else p.get("handicapPoids")
+        odds = ((p.get("dernierRapportDirect") or {}).get("rapport")
+                or (p.get("dernierRapportReference") or {}).get("rapport"))
+        code = _incident_code(p.get("incident")) if p.get("incident") else "OK"
+        pos = p.get("ordreArrivee")
+        rows.append({
+            "race_id": race["race_id"], "num": int(p["numPmu"]), "horse_key": horse_key(nom), "name": nom,
+            "age": p.get("age"), "sex": p.get("sexe"), "jockey": p.get("driver") or p.get("jockey"),
+            "trainer": p.get("entraineur"), "music": p.get("musique"),
+            "nb_races": p.get("nombreCourses"), "nb_wins": p.get("nombreVictoires"), "nb_places": p.get("nombrePlaces"),
+            "earnings": ((p.get("gainsParticipant") or {}).get("gainsCarriere") or 0) / 100.0 or None,
+            "handicap_value": p.get("handicapValeur"), "weight": _kg(w), "draw": p.get("placeCorde"),
+            "extra_dist": p.get("handicapDistance") or 0,
+            "shoes": _SHOES.get(p.get("deferre") or "", "FERRE"),
+            "blinkers": 0 if str(p.get("oeilleres") or "SANS_OEILLERES").startswith("SANS") else 1,
+            "unraced": 1 if p.get("indicateurInedit") else 0, "odds": odds,
+            "odds_ref": (p.get("dernierRapportReference") or {}).get("rapport"),
+            "status": "NON_PARTANT" if p.get("statut") == "NON_PARTANT" else "PARTANT",
+            "finish_pos": int(pos) if pos else None, "finish_code": code if not pos else "OK",
+            "rk_ms": p.get("reductionKilometrique") or None,
+            "comment": (p.get("commentaireApresCourse") or {}).get("texte")})
+    return rows
+
+
+def parse_perf(js, fallback_disc):
+    """performances-detaillees -> liste (hist_race, [hist_results]). Une entrée par course passée."""
+    out = {}
+    for hp in (js or {}).get("participants") or []:
+        for cc in hp.get("coursesCourues") or []:
+            date_iso = _date_iso(cc.get("date"))
+            if not date_iso:
+                continue
+            hippo = (cc.get("hippodrome") or "").upper()
+            hid = f"{date_iso}|{hippo}|{cc.get('distance')}|{cc.get('nomPrix')}"
+            if hid in out:
+                continue
+            parts = cc.get("participants") or []
+            placed = sorted((p for p in parts if (p.get("place") or {}).get("place")),
+                            key=lambda p: p["place"]["place"])
+            cum, margins = 0.0, {}
+            for i, p in enumerate(placed):
+                if i > 0:
+                    g = parse_margin(p.get("distanceAvecPrecedent"))
+                    if g is None:
+                        cum = None
+                    elif cum is not None:
+                        cum += g
+                margins[id(p)] = cum
+            res = []
+            for p in parts:
+                pl = (p.get("place") or {}).get("place")
+                res.append({"hist_id": hid, "horse_key": horse_key(p.get("nomCheval")), "place": pl,
+                            "code": "OK" if pl else _incident_code((p.get("place") or {}).get("statusArrivee") or "DQ"),
+                            "weight": _kg(p.get("poidsJockey")), "rk": _rk_seconds(p.get("reductionKilometrique")),
+                            "margin": margins.get(id(p))})
+            out[hid] = ({"hist_id": hid, "date": date_iso, "hippodrome": hippo, "name": cc.get("nomPrix"),
+                         "discipline": norm_discipline(cc.get("discipline")) or fallback_disc,
+                         "distance": cc.get("distance"), "going": cc.get("etat") or cc.get("typePiste"),
+                         "track_type": cc.get("typePiste"), "field_size": len(parts) or None,
+                         "prize": cc.get("allocation")}, res)
+    return list(out.values())
+
+
+# ------------------------------------------------------------------ orchestration
+def _ddmmyyyy(date_iso):
+    y, m, d = date_iso.split("-")
+    return f"{d}{m}{y}"
+
+
+def collect_day(conn, date_iso, history=True):
+    """Programme + partants + cotes + historique détaillé de chaque course du jour."""
+    base = f"/programme/{_ddmmyyyy(date_iso)}"
+    races = parse_programme(get_json(base), date_iso)
+    n_ok = 0
+    for r in races:
+        try:
+            meta = {k: v for k, v in r.items() if not k.startswith("_")}
+            ex = conn.execute("SELECT status FROM races WHERE race_id=?", (r["race_id"],)).fetchone()
+            if ex and ex["status"] == "SETTLED":
+                continue
+            meta["status"] = "SCHEDULED"
+            db.upsert(conn, "races", meta)
+            path = f"{base}/R{r['reunion']}/C{r['course']}"
+            runners = parse_participants(get_json(f"{path}/participants"), r)
+            for row in runners:
+                db.upsert(conn, "runners", row)
+            conn.execute("UPDATE races SET nb_runners=? WHERE race_id=?",
+                         (sum(1 for x in runners if x["status"] == "PARTANT"), r["race_id"]))
+            if history and runners:
+                for hr, res in parse_perf(get_json(f"{path}/performances-detaillees/pretty"), r["discipline"]):
+                    db.upsert(conn, "hist_races", hr, replace=False)
+                    for x in res:
+                        db.upsert(conn, "hist_results", x, replace=False)
+            conn.commit(); n_ok += 1
+        except Exception as e:                      # une course en échec ne bloque pas les autres
+            log.warning("course %s ignorée: %s", r["race_id"], e)
+    return {"date": date_iso, "races": len(races), "ok": n_ok}
+
+
+def collect_results(conn, date_iso):
+    """Récupère l'arrivée officielle, met à jour les partants puis déclenche la boucle de rétroaction."""
+    base = f"/programme/{_ddmmyyyy(date_iso)}"
+    races = parse_programme(get_json(base), date_iso)
+    settled = []
+    for r in races:
+        if not r["_arrival"]:
+            continue
+        ex = conn.execute("SELECT status FROM races WHERE race_id=?", (r["race_id"],)).fetchone()
+        if not ex or ex["status"] == "SETTLED":
+            continue
+        try:
+            path = f"{base}/R{r['reunion']}/C{r['course']}/participants"
+            for row in parse_participants(get_json(path), r):
+                db.upsert(conn, "runners", row)
+            conn.execute("UPDATE races SET arrival_json=? WHERE race_id=?", (json.dumps(r["_arrival"]), r["race_id"]))
+            conn.commit()
+            s = feedback.settle_race(conn, r["race_id"])
+            if s:
+                settled.append(s)
+        except Exception as e:
+            log.warning("résultat %s ignoré: %s", r["race_id"], e)
+    return settled

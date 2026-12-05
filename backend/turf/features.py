@@ -1,0 +1,176 @@
+"""Construction des features « as-of » (aucune fuite du futur : tout est filtré sur date < jour de course)."""
+from __future__ import annotations
+import json, math, statistics
+from collections import defaultdict
+from datetime import date
+from . import music as mu
+from .db import rows
+from .disciplines import SPECS, MUSIC_DISCS
+from .lines import compute_lines
+from .engines import ENGINES
+
+Z_CLIP = 2.5
+YIELD = 0.12
+
+
+def _shrunk(k, n, prior, strength):
+    return (k + prior * strength) / (n + strength)
+
+
+def _history(conn, keys, before):
+    """Historique de chaque cheval (récent d'abord) à partir de hist_results/hist_races."""
+    out = defaultdict(list)
+    for i in range(0, len(keys), 400):
+        ch = keys[i:i + 400]
+        ph = ",".join("?" * len(ch))
+        for r in conn.execute(
+                f"""SELECT r.*, h.date, h.hippodrome, h.discipline, h.distance, h.going, h.field_size, h.track_type
+                    FROM hist_results r JOIN hist_races h USING(hist_id)
+                    WHERE r.horse_key IN ({ph}) AND h.date<? ORDER BY h.date DESC""", [*ch, before]):
+            out[r["horse_key"]].append(dict(r))
+    return out
+
+
+def _place_score(h):
+    if h["code"] != "OK" or not h["place"]:
+        return 0.0 if h["code"] != "OK" else 0.2
+    fs = max(h.get("field_size") or 0, h["place"], 2)
+    return 1.0 - (h["place"] - 1) / (fs - 1)
+
+
+def _apt(hist, pred, k=2.0):
+    sel = [h for h in hist if pred(h)][:12]
+    if not sel:
+        return None
+    return _shrunk(sum(_place_score(h) for h in sel), len(sel), 0.5, k) - 0.5
+
+
+def _people_rates(conn, race, runners, col):
+    names = list({r[col] for r in runners if r.get(col)})
+    if not names:
+        return {}
+    ph = ",".join("?" * len(names))
+    q = rows(conn, f"""SELECT {col} AS nm, COUNT(*) n, SUM(finish_pos<=3) p FROM runners
+        JOIN races USING(race_id) WHERE {col} IN ({ph}) AND date<? AND discipline=? AND finish_pos IS NOT NULL
+        GROUP BY {col}""", [*names, race["date"], race["discipline"]])
+    return {x["nm"]: _shrunk(x["p"] or 0, x["n"], 0.27, 25) - 0.27 for x in q}
+
+
+def _tandem(conn, race, runners):
+    out = {}
+    for r in runners:
+        if not r.get("jockey"):
+            continue
+        q = rows(conn, """SELECT COUNT(*) n, SUM(finish_pos<=3) p FROM runners JOIN races USING(race_id)
+            WHERE horse_key=? AND jockey=? AND date<? AND finish_pos IS NOT NULL""",
+                 [r["horse_key"], r["jockey"], race["date"]])[0]
+        out[r["num"]] = _shrunk(q["p"] or 0, q["n"] or 0, 0.27, 3) - 0.27
+    return out
+
+
+def _draw_bias(conn, race):
+    """Biais de corde appris sur NOTRE base (même hippodrome, distance ±150 m). {draw: avantage}."""
+    q = rows(conn, """SELECT draw, finish_pos, nb_runners FROM runners JOIN races USING(race_id)
+        WHERE hippodrome=? AND discipline=? AND ABS(distance-?)<=150 AND date<? AND draw IS NOT NULL
+        AND finish_pos IS NOT NULL AND nb_runners>=5""",
+             [race["hippodrome"], race["discipline"], race["distance"] or 0, race["date"]])
+    by = defaultdict(list)
+    for x in q:
+        by[min(x["draw"], 14)].append(1 - (x["finish_pos"] - 1) / (x["nb_runners"] - 1))
+    return {d: (sum(v) / len(v) - 0.5) * len(v) / (len(v) + 30) for d, v in by.items()}
+
+
+def _last_shoes(conn, key, before):
+    r = conn.execute("""SELECT shoes FROM runners JOIN races USING(race_id) WHERE horse_key=? AND date<?
+        AND runners.status='PARTANT' ORDER BY date DESC LIMIT 1""", (key, before)).fetchone()
+    return r["shoes"] if r else None
+
+
+def _start_apt(conn, key, mode, before):
+    if not mode or mode == "NA":
+        return None
+    r = conn.execute("""SELECT COUNT(*) n, SUM(finish_pos<=3) p FROM runners JOIN races USING(race_id)
+        WHERE horse_key=? AND start_mode=? AND date<? AND finish_pos IS NOT NULL""", (key, mode, before)).fetchone()
+    return None if not r["n"] else _shrunk(r["p"] or 0, r["n"], 0.27, 4) - 0.27
+
+
+def build_raw(conn, race: dict, runners: list[dict]):
+    """-> (raw features par num, lignes). runners = partants uniquement."""
+    disc = race["discipline"]
+    spec = SPECS[disc]
+    trot = disc in ("ATTELE", "MONTE")
+    D = race.get("distance") or 0
+    keys = [r["horse_key"] for r in runners]
+    hist = _history(conn, keys, race["date"])
+    lines = compute_lines(conn, race, runners)
+    jr, tr = _people_rates(conn, race, runners, "jockey"), _people_rates(conn, race, runners, "trainer")
+    tand = _tandem(conn, race, runners)
+    draw_b = _draw_bias(conn, race) if disc == "PLAT" else {}
+    mdiscs = MUSIC_DISCS[disc]
+    inv = [1 / r["odds"] for r in runners if r.get("odds")]
+    overround = sum(inv) if len(inv) == len(runners) and inv else None
+    raw = {}
+    ctx = {"conn": conn, "race": race, "D": D, "draw_bias": draw_b, "mdiscs": mdiscs,
+           "last_shoes": lambda k: _last_shoes(conn, k, race["date"]),
+           "start_apt": lambda k, m: _start_apt(conn, k, m, race["date"])}
+    for r in runners:
+        h = hist.get(r["horse_key"], [])
+        items = mu.parse(r.get("music"))
+        ctx["hist"], ctx["items"] = h, items
+        n = r.get("nb_races") or 0
+        f = {}
+        f["form"] = mu.form(items)
+        f["win_rate"] = _shrunk(r.get("nb_wins") or 0, n, 0.09, 8) - 0.09 if n else None
+        f["place_rate"] = _shrunk(min(n, (r.get("nb_wins") or 0) + (r.get("nb_places") or 0)), n, 0.27, 8) - 0.27 if n else None
+        f["earn_start"] = math.log1p(max(r["earnings"], 0) / max(n, 1)) if r.get("earnings") else None
+        if h:
+            d = (date.fromisoformat(race["date"]) - date.fromisoformat(h[0]["date"])).days
+            f["rest"] = -abs(math.log((d + 1) / 25.0))
+        else:
+            f["rest"] = None
+        f["age_fit"] = -abs((r.get("age") or spec["peak_age"]) - spec["peak_age"]) if r.get("age") else None
+        f["dist_apt"] = _apt(h, lambda x: x["distance"] and D and abs(x["distance"] - D) <= 0.15 * D)
+        f["track_apt"] = _apt(h, lambda x: x["hippodrome"] == race.get("hippodrome"))
+        gs = race.get("going_score")
+        f["going_apt"] = _apt(h, lambda x: gs is not None and (_gs(x) is not None) and abs(_gs(x) - gs) <= 0.2)
+        f["jockey_rate"] = jr.get(r.get("jockey"))
+        f["trainer_rate"] = tr.get(r.get("trainer"))
+        f["tandem_rate"] = tand.get(r["num"])
+        ln = lines["ratings"][r["num"]]
+        f["line_rating"] = ln["rating"] if ln["evidence"] > 0 else None
+        f["h2h_net"] = lines["h2h"][r["num"]] if ln["evidence"] > 0 else None
+        f["market"] = math.log((1 / r["odds"]) / overround) if (overround and r.get("odds")) else None
+
+        ENGINES[disc].features(ctx, r, f)      # variables propres à la discipline (turf/engines/)
+        raw[r["num"]] = f
+    return raw, lines
+
+
+def _gs(hist_row):
+    from .config import going_score
+    return going_score(hist_row.get("going"))
+
+
+def standardize(raw: dict, feature_names):
+    """z-score dans le lot, manquants -> 0 (= moyenne du lot). Retourne (z, qualité 0..1 par num)."""
+    nums = list(raw)
+    z = {n: {} for n in nums}
+    avail = {n: 0 for n in nums}
+    for k in feature_names:
+        vals = [raw[n].get(k) for n in nums]
+        present = [v for v in vals if v is not None]
+        mu_, sd = (statistics.fmean(present), statistics.pstdev(present)) if len(present) >= 2 else (0, 0)
+        for n, v in zip(nums, vals):
+            if v is None or sd < 1e-9:
+                z[n][k] = 0.0
+            else:
+                z[n][k] = max(-Z_CLIP, min(Z_CLIP, (v - mu_) / sd))
+            avail[n] += v is not None
+    q = {n: avail[n] / max(len(feature_names), 1) for n in nums}
+    return z, q
+
+
+def race_inputs(conn, race_id):
+    race = rows(conn, "SELECT * FROM races WHERE race_id=?", (race_id,))[0]
+    runners = rows(conn, "SELECT * FROM runners WHERE race_id=? AND status='PARTANT' ORDER BY num", (race_id,))
+    return race, runners

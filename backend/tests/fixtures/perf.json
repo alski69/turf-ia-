@@ -1,0 +1,6 @@
+{"participants":[{"numPmu":1,"nomCheval":"X","coursesCourues":[
+ {"date":1735689600000,"hippodrome":"Longchamp","nomPrix":"PRIX A","distance":1600,"allocation":20000,"discipline":"PLAT","participants":[
+   {"nomCheval":"CHEVAL ALPHA","place":{"place":1},"poidsJockey":580,"reductionKilometrique":null},
+   {"nomCheval":"CHEVAL BETA","place":{"place":2},"distanceAvecPrecedent":"1 L 1/2","poidsJockey":560},
+   {"nomCheval":"CHEVAL GAMMA","place":{"place":3},"distanceAvecPrecedent":"Tête","poidsJockey":575},
+   {"nomCheval":"CHEVAL DELTA","place":{},"poidsJockey":560}]}]}]}

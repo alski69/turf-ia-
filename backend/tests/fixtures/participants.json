@@ -1,0 +1,9 @@
+{"participants":[
+ {"numPmu":1,"nom":"Étoile du Nord","age":6,"sexe":"MALES","driver":"J. DUPONT","entraineur":"P. MARTIN","musique":"1a2aDa0a(24)3a",
+  "nombreCourses":30,"nombreVictoires":5,"nombrePlaces":12,"gainsParticipant":{"gainsCarriere":12500000},"deferre":"DEFERRE_ANTERIEURS_POSTERIEURS",
+  "handicapDistance":25,"statut":"PARTANT","dernierRapportDirect":{"rapport":4.5},"ordreArrivee":2,"reductionKilometrique":74500},
+ {"numPmu":2,"nom":"Fée d'Or","age":5,"sexe":"FEMELLES","driver":"A. DURAND","entraineur":"P. MARTIN","musique":"2a1a3a",
+  "nombreCourses":12,"nombreVictoires":3,"nombrePlaces":6,"statut":"PARTANT","dernierRapportDirect":{"rapport":2.8},"ordreArrivee":1,"reductionKilometrique":74100,
+  "commentaireApresCourse":{"texte":"A bien fini"}},
+ {"numPmu":3,"nom":"Gaspard","age":7,"statut":"PARTANT","incident":"DISQUALIFIE_ALLURE_IRREGULIERE","dernierRapportDirect":{"rapport":18}},
+ {"numPmu":4,"nom":"Non Partant","statut":"NON_PARTANT"}]}

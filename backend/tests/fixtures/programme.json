@@ -1,0 +1,5 @@
+{"programme":{"reunions":[{"numOfficiel":1,"hippodrome":{"libelleCourt":"Vincennes"},"meteo":{"temperature":9,"forceVent":12},
+ "courses":[{"numOrdre":3,"libelle":"PRIX DE TEST","distance":2700,"discipline":"ATTELE","corde":"CORDE_A_GAUCHE",
+ "typePiste":"CENDREE","penetrometre":{"intitule":"Bon"},"conditions":"Autostart. Pour 5 ans et plus","montantPrix":30000,
+ "nombreDeclaresPartants":3,"heureDepart":1780000000000,"ordreArrivee":[[2],[1],[3]],"categorieStatut":"DEFINITIVE"},
+ {"numOrdre":4,"libelle":"PRIX HAIE","distance":3500,"discipline":"HAIE","typePiste":"HERBE","penetrometre":{"intitule":"Très souple"}}]}]}}

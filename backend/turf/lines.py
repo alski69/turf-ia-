@@ -1,0 +1,179 @@
+"""Analyse des « lignes » : qui a battu qui, avec quels écarts, ramené aux conditions du jour.
+
+Deux niveaux complémentaires :
+ 1. CONFRONTATIONS DIRECTES : pour chaque paire (A,B) du lot du jour ayant déjà couru ensemble,
+    on recalcule l'écart attendu AUJOURD'HUI :
+      - plat/obstacle (en longueurs) :
+            edge = (mB - mA) + [(wA_p - wB_p) - (wA_t - wB_t)] / kg_par_longueur(distance_passée)
+        mX = longueurs derrière le vainqueur, wX_p = poids porté alors, wX_t = poids aujourd'hui.
+      - trot (en secondes) : on compare des réductions kilométriques corrigées du rendement
+        de distance (+YIELD s/km par 100 m de plus) et du recul :
+            edge = [rkB'(D+eB) - rkA'(D+eA)] / 1000       (rk' = rk + YIELD*(D_jour - D_passée)/100)
+ 2. NOTE DE RÉSEAU (lignes indirectes) : régression ridge « niveau cheval + effet course » sur TOUTES
+    les courses où au moins un partant du jour a couru (A battu C, C battu B => A > B).
+        y_ij - moyenne_j(y) = r_i - moyenne_{k in j}(r_k) + bruit     (effet course éliminé par centrage)
+    avec y = -marge ajustée au poids (plat) ou -rk ajustée à la distance (trot).
+    Pondération : décroissance exponentielle (demi-vie 150 j) + taille du lot.
+"""
+from __future__ import annotations
+import math
+from collections import defaultdict
+from datetime import date, timedelta
+import numpy as np
+
+YIELD_S_PER_KM_PER_100M = 0.12   # perte de vitesse (s/km) par 100 m de distance en plus
+HALF_LIFE_DAYS = 150.0
+RIDGE = 0.6
+LOOKBACK_DAYS = 540
+
+
+def kg_per_length(distance: float | None) -> float:
+    """Barème poids/longueurs (type BHA) : ~3 lb/L à 1000 m -> 1 lb/L à 3200 m, converti en kg."""
+    d = distance or 1600
+    lb = 3.0 - 2.0 * min(max((d - 1000) / 2200.0, 0.0), 1.0)
+    return lb * 0.4536
+
+
+def _days(a: str, b: str) -> int:
+    return (date.fromisoformat(a) - date.fromisoformat(b)).days
+
+
+def _load_network(conn, keys, disc, before):
+    since = (date.fromisoformat(before) - timedelta(days=LOOKBACK_DAYS)).isoformat()
+    ph = ",".join("?" * len(keys))
+    ids = [r[0] for r in conn.execute(
+        f"""SELECT DISTINCT r.hist_id FROM hist_results r JOIN hist_races h USING(hist_id)
+            WHERE r.horse_key IN ({ph}) AND h.date<? AND h.date>=? AND h.discipline=?""",
+        [*keys, before, since, disc])]
+    races, results = {}, defaultdict(list)
+    for i in range(0, len(ids), 400):
+        chunk = ids[i:i + 400]
+        qs = ",".join("?" * len(chunk))
+        for r in conn.execute(f"SELECT * FROM hist_races WHERE hist_id IN ({qs})", chunk):
+            races[r["hist_id"]] = dict(r)
+        for r in conn.execute(f"SELECT * FROM hist_results WHERE hist_id IN ({qs})", chunk):
+            results[r["hist_id"]].append(dict(r))
+    return races, results
+
+
+def _perf(row, hrace, today, trot):
+    """Valeur de performance 'à conditions du jour' (plus grand = meilleur) ou None."""
+    if row.get("code", "OK") != "OK":
+        return None
+    t = today.get(row["horse_key"])
+    if trot:
+        if not row.get("rk"):
+            return None
+        rk = row["rk"]
+        if t and hrace.get("distance") and today["_dist"]:
+            rk += YIELD_S_PER_KM_PER_100M * (today["_dist"] - hrace["distance"]) / 100.0
+        return -rk
+    if row.get("margin") is None:
+        return None
+    y = -row["margin"]
+    if t and t.get("weight") and row.get("weight"):
+        y += (row["weight"] - t["weight"]) / kg_per_length(hrace.get("distance"))
+    return y
+
+
+def compute_lines(conn, race: dict, runners: list[dict]) -> dict:
+    """-> {'ratings': {num: {'rating','evidence'}}, 'direct': [...], 'h2h': {num: net}}"""
+    disc = race["discipline"]
+    trot = disc in ("ATTELE", "MONTE")
+    today = {r["horse_key"]: {"num": r["num"], "weight": r.get("weight"),
+                              "extra": r.get("extra_dist") or 0, "name": r["name"]} for r in runners}
+    today["_dist"] = race.get("distance")
+    keys = [r["horse_key"] for r in runners]
+    empty = {"ratings": {r["num"]: {"rating": 0.0, "evidence": 0.0} for r in runners},
+             "direct": [], "h2h": {r["num"]: 0.0 for r in runners}}
+    if len(keys) < 2:
+        return empty
+    races, results = _load_network(conn, keys, disc, race["date"])
+    if not races:
+        return empty
+
+    # ---------- 2. réseau ridge ----------
+    idx, obs = {}, []     # obs: (race_id, horse_key, y, w)
+    for hid, rows in results.items():
+        hr = races[hid]
+        vals = [(r["horse_key"], _perf(r, hr, today, trot)) for r in rows]
+        vals = [(k, y) for k, y in vals if y is not None]
+        if len(vals) < 2:
+            continue
+        w = 0.5 ** (_days(race["date"], hr["date"]) / HALF_LIFE_DAYS) * min(1.0, 4.0 / math.sqrt(len(vals)) + 0.3)
+        for k, y in vals:
+            idx.setdefault(k, len(idx))
+        obs.append((hid, vals, w))
+    ratings = {r["num"]: {"rating": 0.0, "evidence": 0.0} for r in runners}
+    if obs:
+        H = len(idx)
+        rows_A, ys, ws = [], [], []
+        evidence = defaultdict(float)
+        for hid, vals, w in obs:
+            n = len(vals)
+            ybar = sum(y for _, y in vals) / n
+            for k, y in vals:
+                a = np.zeros(H)
+                for k2, _ in vals:
+                    a[idx[k2]] -= 1.0 / n
+                a[idx[k]] += 1.0
+                rows_A.append(a); ys.append(y - ybar); ws.append(w)
+                evidence[k] += w
+        A, y, w = np.array(rows_A), np.array(ys), np.sqrt(np.array(ws))
+        Aw, yw = A * w[:, None], y * w
+        r = np.linalg.solve(Aw.T @ Aw + RIDGE * np.eye(H), Aw.T @ yw)
+        for rr in runners:
+            k = rr["horse_key"]
+            if k in idx:
+                ratings[rr["num"]] = {"rating": float(r[idx[k]]), "evidence": float(evidence[k])}
+
+    # ---------- 1. confrontations directes ----------
+    direct, h2h_sum, h2h_n = [], defaultdict(float), defaultdict(float)
+    D = race.get("distance") or 0
+    for hid, rows in results.items():
+        hr = races[hid]
+        by = {r["horse_key"]: r for r in rows if r["horse_key"] in today and r.get("code", "OK") == "OK"}
+        ks = list(by)
+        for i in range(len(ks)):
+            for j in range(i + 1, len(ks)):
+                a, b = by[ks[i]], by[ks[j]]
+                edge = _pair_edge(a, b, hr, today, trot, D)
+                if edge is None:
+                    continue
+                if edge < 0:
+                    a, b, edge = b, a, -edge
+                A, B = today[a["horse_key"]], today[b["horse_key"]]
+                unit = "s" if trot else "L"
+                sig = min(1.0, edge / (0.6 if trot else 1.5))   # écart « significatif »
+                rec = 0.5 ** (_days(race["date"], hr["date"]) / HALF_LIFE_DAYS)
+                h2h_sum[A["num"]] += sig * rec; h2h_sum[B["num"]] -= sig * rec
+                h2h_n[A["num"]] += rec; h2h_n[B["num"]] += rec
+                direct.append({
+                    "a": A["num"], "b": B["num"], "a_name": A["name"], "b_name": B["name"],
+                    "date": hr["date"], "hippodrome": hr["hippodrome"], "dist": hr["distance"],
+                    "place_a": a.get("place"), "place_b": b.get("place"),
+                    "edge_today": round(edge, 2), "unit": unit,
+                    "text": (f"{A['name']} ({a.get('place')}e) devant {B['name']} ({b.get('place')}e) le "
+                             f"{hr['date']} à {hr['hippodrome']} ({hr['distance']} m) ; "
+                             f"avantage recalculé pour aujourd'hui : {edge:.2f}{unit}")})
+    direct.sort(key=lambda d: (d["date"]), reverse=True)
+    h2h = {r["num"]: (h2h_sum[r["num"]] / h2h_n[r["num"]] if h2h_n[r["num"]] else 0.0) for r in runners}
+    return {"ratings": ratings, "direct": direct, "h2h": h2h}
+
+
+def _pair_edge(a, b, hr, today, trot, D):
+    """Avantage de a sur b aujourd'hui (positif = a favori), None si info insuffisante."""
+    ta, tb = today[a["horse_key"]], today[b["horse_key"]]
+    if trot:
+        if not a.get("rk") or not b.get("rk"):
+            return None
+        dd = D - (hr.get("distance") or D)
+        rka = a["rk"] + YIELD_S_PER_KM_PER_100M * dd / 100.0
+        rkb = b["rk"] + YIELD_S_PER_KM_PER_100M * dd / 100.0
+        return (rkb * (D + tb["extra"]) - rka * (D + ta["extra"])) / 1000.0
+    if a.get("margin") is None or b.get("margin") is None:
+        return None
+    edge = b["margin"] - a["margin"]
+    if all(x.get("weight") for x in (a, b)) and ta.get("weight") and tb.get("weight"):
+        edge += ((a["weight"] - b["weight"]) - (ta["weight"] - tb["weight"])) / kg_per_length(hr.get("distance"))
+    return edge

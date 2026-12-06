@@ -74,7 +74,8 @@ def main(argv=None):
         pub = a.date or target_day()
         print({"date": pub, "races_exported": export.export_day(conn, pub)}); export.export_stats(conn)
     elif a.cmd == "evening":                     # 21h Paris : arrivées du jour -> apprentissage -> pronostics de DEMAIN
-        tomorrow = (dt.date.fromisoformat(day) + dt.timedelta(days=1)).isoformat()
+        tomorrow = target_day()                  # jour publié : demain à partir de 21h, sinon aujourd'hui (relance après minuit)
+        day = (dt.date.fromisoformat(tomorrow) - dt.timedelta(days=1)).isoformat()
         for d in (day, (dt.date.fromisoformat(day) - dt.timedelta(days=1)).isoformat()):
             print(pmu().collect_results(conn, d))
         for d in config.DISCIPLINES:

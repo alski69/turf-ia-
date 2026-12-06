@@ -14,7 +14,7 @@ function hhmm(ts) { return ts ? new Date(ts).toLocaleTimeString("fr-FR", {hour: 
 async function init() {
   state.index = await j("data/index.json");
   state.stats = await j("data/stats.json");
-  $("#date").textContent = state.index ? new Date(state.index.date).toLocaleDateString("fr-FR", {weekday: "long", day: "numeric", month: "long"}) : "";
+  $("#date").textContent = state.index ? "Pronostics du " + new Date(state.index.date).toLocaleDateString("fr-FR", {weekday: "long", day: "numeric", month: "long"}) : "";
   document.querySelectorAll("#tabs button").forEach(b => b.onclick = () => {
     document.querySelectorAll("#tabs button").forEach(x => x.classList.toggle("on", x === b));
     state.tab = b.dataset.d; render();

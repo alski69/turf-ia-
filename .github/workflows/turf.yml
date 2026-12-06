@@ -1,17 +1,32 @@
 name: turf
 on:
   schedule:
-    - cron: "0 20 * * *"     # soir (21h00 Paris)
-    - cron: "45 21 * * *"    # soir : arrivées -> auto-correction -> ré-entraînement -> publication
+    - cron: "0 19 * * *"     # 21h Paris en été   (le contrôle d'heure ci-dessous écarte l'autre)
+    - cron: "0 20 * * *"     # 21h Paris en hiver
+    - cron: "30 4 * * *"     # matin : derniers règlements + rafraîchissement du jour
   workflow_dispatch:
     inputs:
       mode:
-        description: "daily | nightly | backfill"
-        default: "daily"
+        description: "evening (pronostics de demain) | morning | daily | nightly | backfill"
+        default: "evening"
 permissions: {contents: write, pages: write, id-token: write}
 concurrency: {group: turf, cancel-in-progress: false}
 jobs:
+  gate:                      # le cron GitHub est en UTC : on ne lance le mode « veille » que s'il est 21h à Paris
+    runs-on: ubuntu-latest
+    outputs: {run: "${{ steps.g.outputs.run }}", mode: "${{ steps.g.outputs.mode }}"}
+    steps:
+      - id: g
+        run: |
+          if [ "${{ github.event_name }}" = workflow_dispatch ]; then MODE="${{ github.event.inputs.mode }}"; RUN=true
+          elif [ "${{ github.event.schedule }}" = "30 4 * * *" ]; then MODE=morning; RUN=true
+          elif [ "$(TZ=Europe/Paris date +%H)" = 21 ]; then MODE=evening; RUN=true
+          else MODE=none; RUN=false; fi
+          echo "run=$RUN" >> "$GITHUB_OUTPUT"; echo "mode=${MODE:-evening}" >> "$GITHUB_OUTPUT"
+          echo "Paris: $(TZ=Europe/Paris date) -> run=$RUN mode=$MODE"
   run:
+    needs: gate
+    if: needs.gate.outputs.run == 'true'
     runs-on: ubuntu-latest
     environment: {name: github-pages, url: "${{ steps.deploy_retry.outputs.page_url || steps.deploy.outputs.page_url }}"}
     steps:
@@ -30,8 +45,7 @@ jobs:
         working-directory: backend
         env: {TURF_DB: "${{ github.workspace }}/data/turf.sqlite"}
         run: |
-          MODE="${{ github.event.inputs.mode }}"
-          [ -z "$MODE" ] && { [ "${{ github.event.schedule }}" = "45 21 * * *" ] && MODE=nightly || MODE=daily; }
+          MODE="${{ needs.gate.outputs.mode }}"
           python -m turf.cli "$MODE" $( [ "$MODE" = backfill ] && echo "--days 45" )
       - name: Sauvegarder la base (1 seul commit orphelin = pas de croissance de l'historique git)
         run: |

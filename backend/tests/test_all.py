@@ -158,3 +158,26 @@ def test_collect_results_creates_missing_race(conn, monkeypatch):
     assert len(out) == 1
     assert conn.execute("SELECT status FROM races WHERE race_id='20261205_R1_C3'").fetchone()[0] == "SETTLED"
     assert conn.execute("SELECT COUNT(*) FROM hist_results").fetchone()[0] >= 2
+
+
+def test_evening_publishes_tomorrow(conn, monkeypatch, tmp_path):
+    """21h : pronostics de DEMAIN (sans cotes ni historique) publiés ; les arrivées du jour réglées avant."""
+    from turf import cli, config
+    from turf.collect import sources
+    synthetic.simulate(conn, "PLAT", days=10, races_per_day=3, predict_from=100, start="2026-11-20")
+    conn.commit()
+    def fake_collect(c, date, history=True):
+        c.execute("INSERT OR REPLACE INTO races(race_id,date,reunion,course,hippodrome,name,discipline,distance,status) "
+                  "VALUES('T_R1_C1',?,1,1,'VINCENNES','PRIX DEMAIN','ATTELE',2700,'SCHEDULED')", (date,))
+        for n in range(1, 7):
+            c.execute("INSERT OR REPLACE INTO runners(race_id,num,horse_key,name,status) VALUES('T_R1_C1',?,?,?,'PARTANT')", (n, f"H{n}", f"H{n}"))
+        c.commit(); return {"fake": True}
+    monkeypatch.setattr(sources, "collect_all", fake_collect)
+    monkeypatch.setattr(pmu, "collect_results", lambda c, d: [])
+    monkeypatch.setattr(config, "DB_PATH", tmp_path / "t.sqlite")
+    monkeypatch.setattr(config, "EXPORT_DIR", tmp_path / "out")
+    cli.main(["evening", "--date", "2026-12-06"])
+    idx = json.loads((tmp_path / "out" / "index.json").read_text())
+    assert idx["date"] == "2026-12-07" and [r["race_id"] for r in idx["races"]] == ["T_R1_C1"]
+    race = json.loads((tmp_path / "out" / "races" / "T_R1_C1.json").read_text())
+    assert abs(sum(r["p_win"] for r in race["runners"]) - 1) < 1e-6

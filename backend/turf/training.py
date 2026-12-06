@@ -19,6 +19,8 @@ def dataset(conn, disc, limit=6000):
         runners = [r for r in runners if r.get("finish_pos") or r.get("finish_code") not in (None, "OK") or True]
         if len(runners) < 5 or not any(r["finish_pos"] == 1 for r in runners):
             continue
+        for r in runners:
+            r["odds"] = None          # modèle « sportif » : mêmes conditions que les pronostics de la veille
         raw, _ = build_raw(conn, race, runners)
         z, _q = standardize(raw, names)
         nums = [r["num"] for r in runners]

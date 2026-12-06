@@ -9,10 +9,11 @@ TODAY = lambda: dt.datetime.now(ZoneInfo("Europe/Paris")).date().isoformat()
 
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="turf")
-    ap.add_argument("cmd", choices=["collect", "predict", "results", "train", "export", "daily", "nightly", "evening", "morning", "backfill", "demo"])
+    ap.add_argument("cmd", choices=["collect", "predict", "results", "train", "export", "daily", "nightly", "evening", "morning", "backfill", "replay", "demo"])
     ap.add_argument("--date", default=None)
     ap.add_argument("--days", type=int, default=30)
     ap.add_argument("--no-history", action="store_true")
+    ap.add_argument("--limit", type=int, default=None)
     a = ap.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(message)s")
     conn = db.connect()
@@ -46,12 +47,18 @@ def main(argv=None):
             for d in config.DISCIPLINES:
                 print(training.train(conn, d))
         export.export_day(conn, day); export.export_stats(conn)
+    elif a.cmd == "replay":                      # rattrapage : l'app « rejoue » et apprend de l'historique déjà couru
+        from . import replay
+        print(replay.replay(conn, limit=a.limit))
+        for d in config.DISCIPLINES:
+            print(training.train(conn, d))
+        print({"date": day, "races_exported": export.export_day(conn, day)}); export.export_stats(conn)
     elif a.cmd == "evening":                     # 21h Paris : arrivées du jour -> apprentissage -> pronostics de DEMAIN
         tomorrow = (dt.date.fromisoformat(day) + dt.timedelta(days=1)).isoformat()
         for d in (day, (dt.date.fromisoformat(day) - dt.timedelta(days=1)).isoformat()):
             print(pmu().collect_results(conn, d))
         for d in config.DISCIPLINES:
-            print(feedback.recalibrate_temperature(conn, d))
+            print(feedback.recalibrate_temperature(conn, d)); print(feedback.guard_weights(conn, d))
         if dt.date.fromisoformat(day).weekday() == 6:   # ré-entraînement GBM le dimanche
             for d in config.DISCIPLINES:
                 print(training.train(conn, d))

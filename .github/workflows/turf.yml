@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: "evening (pronostics de demain) | morning | daily | nightly | backfill"
+        description: "evening (pronostics de demain) | morning | replay (rattrapage d'apprentissage) | daily | nightly | backfill"
         default: "evening"
 permissions: {contents: write, pages: write, id-token: write}
 concurrency: {group: turf, cancel-in-progress: false}

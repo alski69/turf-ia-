@@ -58,8 +58,12 @@ def top3_probs(p, seed, sims=6000):
     return np.bincount(order.ravel(), minlength=len(p)) / sims
 
 
-def analyse_race(conn, race_id, store=True, use_gbm=True):
+def analyse_race(conn, race_id, store=True, use_gbm=True, mask_odds=False):
+    """mask_odds : ignore les cotes (rejeu d'apprentissage et pronostics de la veille, où elles n'existent pas)."""
     race, runners = race_inputs(conn, race_id)
+    if mask_odds:
+        for r in runners:
+            r["odds"] = None
     disc = race["discipline"]
     if len(runners) < 3:
         return None

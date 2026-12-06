@@ -181,3 +181,35 @@ def test_evening_publishes_tomorrow(conn, monkeypatch, tmp_path):
     assert idx["date"] == "2026-12-07" and [r["race_id"] for r in idx["races"]] == ["T_R1_C1"]
     race = json.loads((tmp_path / "out" / "races" / "T_R1_C1.json").read_text())
     assert abs(sum(r["p_win"] for r in race["runners"]) - 1) < 1e-6
+
+
+def test_replay_learns_from_unpredicted_history(conn):
+    from turf import replay, report
+    synthetic.simulate(conn, "PLAT", days=25, races_per_day=5, predict_from=999)   # courses courues, jamais pronostiquées
+    assert conn.execute("SELECT COUNT(*) FROM predictions").fetchone()[0] == 0
+    out = replay.replay(conn)
+    assert out["replayed"] >= 100 and db.get_state(conn, "PLAT", "n_updates", 0) >= 100
+    # aucune fuite : toute prédiction rejouée n'utilise que des données antérieures à la course (cotes masquées)
+    assert conn.execute("SELECT COUNT(*) FROM race_metrics").fetchone()[0] == out["replayed"]
+    rep = report.build(conn)["disciplines"]["PLAT"]
+    assert rep["races_scored"] == out["replayed"] and rep["corrections"]
+
+
+def test_guard_reverts_harmful_learning(conn):
+    import numpy as np
+    from turf.disciplines import SPECS
+    names = engine.feature_names("PLAT")
+    db.set_state(conn, "PLAT", "weights", {k: -v for k, v in SPECS["PLAT"]["weights"].items()})   # apprentissage « cassé »
+    for i in range(100):
+        rid = f"g{i}"
+        conn.execute("INSERT INTO races(race_id,date,hippodrome,name,discipline,distance,status) VALUES(?,?,?,?,?,?,?)",
+                     (rid, f"2026-01-{1 + i % 28:02d}", "X", rid, "PLAT", 1600, "SETTLED"))
+        conn.execute("INSERT INTO race_metrics VALUES(?,?,?,?,?,?,?,?)", (rid, f"2026-01-{1 + i % 28:02d}", "PLAT", 5, .1, 0, 2.0, ""))
+        for n in range(1, 7):
+            win = n == 1
+            z = {f: (1.0 if (f == "form" and win) else 0.0) for f in names}
+            conn.execute("INSERT INTO runners(race_id,num,horse_key,name,status,finish_pos) VALUES(?,?,?,?,?,?)", (rid, n, f"H{n}", f"H{n}", "PARTANT", n))
+            conn.execute("INSERT INTO predictions(race_id,num,heur_score,z_json) VALUES(?,?,?,?)", (rid, n, -1.0 if win else 0.0, json.dumps(z)))
+    res = feedback.guard_weights(conn, "PLAT")
+    assert res["checked"] and res["reverted"] and db.get_state(conn, "PLAT", "weights") == {}
+    assert db.get_state(conn, "GLOBAL", "events")[-1]["type"] == "ROLLBACK"

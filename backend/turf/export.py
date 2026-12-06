@@ -63,4 +63,6 @@ def export_stats(conn, out=None):
         AVG(CASE WHEN r.finish_pos<=3 THEN 1.0 ELSE 0 END) AS hit FROM predictions p
         JOIN runners r USING(race_id,num) WHERE r.finish_pos IS NOT NULL GROUP BY bin ORDER BY bin""")
     tags = db.rows(conn, """SELECT tags, COUNT(*) n FROM post_mortem WHERE tags<>'' GROUP BY tags ORDER BY n DESC LIMIT 12""")
+    from . import report
+    _write(out / "learning.json", report.build(conn))
     _write(out / "stats.json", {"per_discipline": per, "calibration": cal, "error_causes": tags})

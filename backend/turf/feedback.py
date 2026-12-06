@@ -8,7 +8,7 @@ from .engine import feature_names, get_weights, get_T, softmax, DEFAULT_T
 
 LR = 0.04          # pas d'apprentissage des poids
 L2 = 0.15          # rappel vers les poids experts (évite la dérive)
-EXCUSED = {"MALCHANCE", "FAUTE_ALLURE", "CHUTE"}   # incidents non informatifs sur la valeur du cheval
+EXCUSED = {"MALCHANCE", "FAUTE_ALLURE", "CHUTE", "INCIDENT_COURSE"}   # incidents non informatifs sur la valeur du cheval
 
 KEYWORDS = [  # (tag, regex sur le commentaire d'après-course normalisé)
     ("MALCHANCE", r"enferme|gene|barre|bloque|boite|ecarte|mal parti|n.a pas eu de chance|coince|manque de place|handicape"),
@@ -29,10 +29,12 @@ def _diagnose(race, r, pr, going_apt_z):
     code = r.get("finish_code") or "OK"
     if code == "TOMBE":
         tags.append("CHUTE")
-    elif code in ("DQ", "ARRET"):
-        tags.append("FAUTE_ALLURE")
+    elif code in ("DQ", "ARRET"):       # « faute d'allure » n'a de sens qu'au trot ; au galop c'est un incident de course
+        tags.append("FAUTE_ALLURE" if race["discipline"] in ("ATTELE", "MONTE") else "INCIDENT_COURSE")
     txt = _norm(r.get("comment"))
     for tag, rx in KEYWORDS:
+        if tag == "FAUTE_ALLURE" and race["discipline"] not in ("ATTELE", "MONTE"):
+            continue                    # « galop » est normal au plat
         if txt and re.search(rx, txt) and tag not in tags:
             tags.append(tag)
     gs = race.get("going_score")
@@ -147,3 +149,37 @@ def recalibrate_temperature(conn, disc, last=400):
     db.set_state(conn, disc, "temperature", float(best[1]))
     conn.commit()
     return {"temperature": float(best[1]), "logloss": float(best[0]), "races": len(data)}
+
+
+GUARD_MIN_RACES, GUARD_MARGIN = 80, 0.03
+
+
+def guard_weights(conn, disc, last=200):
+    """Garde-fou : compare la heuristique APPRISE (scores réellement émis avant chaque course, donc hors-échantillon)
+    à la heuristique EXPERTE de départ rejouée sur les mêmes courses. Si l'apprentissage fait pire, retour aux poids experts."""
+    names = feature_names(disc)
+    w0 = np.array([SPECS[disc]["weights"][f] for f in names])
+    T = get_T(conn, disc)
+    rids = [r["race_id"] for r in db.rows(conn, "SELECT race_id FROM race_metrics WHERE discipline=? ORDER BY date DESC LIMIT ?", (disc, last))]
+    on, base = [], []
+    for rid in rids:
+        ps = db.rows(conn, "SELECT p.heur_score, p.z_json, r.finish_pos FROM predictions p JOIN runners r USING(race_id,num) "
+                           "WHERE p.race_id=?", (rid,))
+        if len(ps) < 3 or not any(p["finish_pos"] == 1 for p in ps):
+            continue
+        y = np.array([p["finish_pos"] == 1 for p in ps])
+        zs = np.array([[json.loads(p["z_json"]).get(f, 0.0) for f in names] for p in ps])
+        on.append(-math.log(max(softmax([p["heur_score"] for p in ps], T)[y][0], 1e-4)))
+        base.append(-math.log(max(softmax(zs @ w0, T)[y][0], 1e-4)))
+    if len(on) < GUARD_MIN_RACES:
+        return {"discipline": disc, "checked": False, "races": len(on)}
+    a, b = float(np.mean(on)), float(np.mean(base))
+    reverted = a > b + GUARD_MARGIN
+    if reverted:
+        db.set_state(conn, disc, "weights", {})                     # retour aux poids experts
+        ev = db.get_state(conn, "GLOBAL", "events", [])
+        ev.append({"date": __import__("datetime").date.today().isoformat(), "discipline": disc, "type": "ROLLBACK",
+                   "text": f"{disc} : l'apprentissage faisait moins bien que les poids experts ({a:.3f} vs {b:.3f}) -> retour aux poids experts"})
+        db.set_state(conn, "GLOBAL", "events", ev[-30:])
+    conn.commit()
+    return {"discipline": disc, "checked": True, "races": len(on), "learned_ll": a, "expert_ll": b, "reverted": reverted}

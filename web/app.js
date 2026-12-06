@@ -3,7 +3,7 @@ const $ = s => document.querySelector(s);
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const pct = x => (100 * x).toFixed(x < 0.1 ? 1 : 0) + "%";
 const LABEL = {PLAT:"Plat", ATTELE:"Trot attelé", MONTE:"Trot monté", OBSTACLE:"Obstacle"};
-let state = {tab: "PLAT", index: null, stats: null};
+let state = {tab: "PLAT", index: null, stats: null, learning: null};
 
 async function j(path) {
   try { const r = await fetch(path, {cache: "no-cache"}); if (!r.ok) throw 0; return await r.json(); }
@@ -14,6 +14,7 @@ function hhmm(ts) { return ts ? new Date(ts).toLocaleTimeString("fr-FR", {hour: 
 async function init() {
   state.index = await j("data/index.json");
   state.stats = await j("data/stats.json");
+  state.learning = await j("data/learning.json");
   $("#date").textContent = state.index ? "Pronostics du " + new Date(state.index.date).toLocaleDateString("fr-FR", {weekday: "long", day: "numeric", month: "long"}) : "";
   document.querySelectorAll("#tabs button").forEach(b => b.onclick = () => {
     document.querySelectorAll("#tabs button").forEach(x => x.classList.toggle("on", x === b));
@@ -80,7 +81,25 @@ function bilan(app) {
     <tr><td>Part du Gradient Boosting</td><td>${Math.round(m.gbm_alpha * 100)}%</td></tr></table></div>`).join("") +
     `<div class="card"><b>Fiabilité de l'indice de confiance</b><div class="mut">Part réelle des chevaux classés dans les 3 premiers, par tranche d'indice.</div>
     <table>${s.calibration.map(c => `<tr><td>${c.bin}–${c.bin + 10}%</td><td>${pct(c.hit)} réel</td><td class="mut">${c.n} chevaux</td></tr>`).join("")}</table></div>` +
+    learningCards() +
     `<div class="card"><b>Causes d'erreur détectées</b><table>${s.error_causes.map(e => `<tr><td>${esc(e.tags)}</td><td>${e.n}</td></tr>`).join("")}</table></div>`;
+}
+
+const TREND = {"amélioration": "📈 en amélioration", "stable": "➖ stable", "dégradation": "📉 en dégradation"};
+const CAUSE = {FAUTE_ALLURE: "faute d'allure", MALCHANCE: "malchance (enfermé, gêné…)", CHUTE: "chute", INCIDENT_COURSE: "incident de course",
+  TERRAIN: "terrain", TACTIQUE: "tactique de course", SURPRISE_NON_EXPLIQUEE: "surprise non expliquée", DECEPTION_NON_EXPLIQUEE: "déception non expliquée"};
+const causeTxt = t => String(t || "").split(",").map(c => CAUSE[c] || c).join(" + ");
+function learningCards() {
+  const L = state.learning;
+  if (!L || !Object.keys(L.disciplines || {}).length) return "";
+  const ev = (L.events || []).slice(-3).map(e => `<p class="mut">⚠️ ${esc(e.date)} — ${esc(e.text)}</p>`).join("");
+  return `<h2>Auto-apprentissage</h2>` + ev + Object.values(L.disciplines).map(d => `<div class="card">
+    <div class="row"><b>${esc(d.label)}</b><span class="sp"></span><span class="mut">${d.races_scored} courses analysées</span></div>
+    <div class="mut">Erreur récente ${d.logloss_recent ?? "—"} ${d.logloss_previous != null ? "(avant : " + d.logloss_previous + ")" : ""} ${d.trend ? " · " + TREND[d.trend] : ""}</div>
+    <details><summary>Corrections appliquées (${d.corrections.length})</summary>${d.corrections.map(c => `<p class="mut">${esc(c.text)}</p>`).join("") || '<p class="mut">Aucune correction notable pour l\'instant.</p>'}</details>
+    <details><summary>Causes d'erreur</summary>${d.error_causes.map(c => `<p class="mut">${c.n} × ${esc(causeTxt(c.tags))}</p>`).join("")}</details>
+    <details><summary>Erreurs marquantes</summary>${d.notable_errors.map(e => `<p class="mut">${esc(e.date)} ${esc(e.hippodrome)} — <b>${esc(e.name)}</b> : pronostiqué ${e.pred_rank}ᵉ, arrivé ${e.actual_pos ?? "non classé"}ᵉ${e.tags ? " (" + esc(causeTxt(e.tags)) + ")" : ""}</p>`).join("") || '<p class="mut">—</p>'}</details>
+  </div>`).join("");
 }
 
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js");

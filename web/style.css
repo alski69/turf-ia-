@@ -42,3 +42,10 @@ table.kv td{padding:4px 6px 4px 0;vertical-align:top;border-bottom:1px solid var
 .gt{color:var(--acc);font-weight:800;margin:0 2px}
 
 .btn{border:0;border-radius:10px;padding:9px 14px;background:var(--g);color:#fff;font-weight:700;font-size:14px;margin:4px 6px 0 0}.btn.alt{background:var(--line);color:var(--ink)}
+
+.cote{display:inline-block;background:#fff3cd;color:#7a5b00;border-radius:6px;padding:0 6px;font-weight:700;font-size:.85em}
+table.partants{width:100%;border-collapse:collapse;margin-top:8px;font-size:.9em}
+table.partants th{text-align:left;font-weight:600;color:#667;font-size:.8em}
+table.partants td,table.partants th{padding:5px 3px;border-top:1px solid #0001;vertical-align:top}
+table.partants tr.runner{cursor:pointer}
+#tabs{overflow-x:auto;white-space:nowrap}

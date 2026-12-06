@@ -85,7 +85,8 @@ def export_day(conn, date_iso, out=None, predict=True):
                                                 "model": res["model"]})
         top = res["runners"][:3]
         summary.append({**meta, "n": n, "picks": [{"num": t["num"], "name": t["name"], "role": t["role"],
-                         "confidence": round(t["confidence"], 1)} for t in top],
+                         "confidence": round(t["confidence"], 1),
+                         "odds": info.get(t["num"], {}).get("odds")} for t in top],
                         "winner": next((d["num"] for d in res["runners"] if d["finish_pos"] == 1), None)})
     _write(out / "index.json", {"date": date_iso, "generated": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"),
                                 "races": summary})
@@ -114,5 +115,41 @@ def export_stats(conn, out=None):
         JOIN runners r USING(race_id,num) WHERE r.finish_pos IS NOT NULL GROUP BY bin ORDER BY bin""")
     tags = db.rows(conn, """SELECT tags, COUNT(*) n FROM post_mortem WHERE tags<>'' GROUP BY tags ORDER BY n DESC LIMIT 12""")
     from . import report
+    export_memory(conn, out)
     _write(out / "learning.json", report.build(conn))
     _write(out / "stats.json", {"per_discipline": per, "calibration": cal, "error_causes": tags})
+
+
+def export_memory(conn, out=None, days=90):
+    """Mémoire : pour chaque jour passé, nos pronostics figés face aux arrivées réelles (fichier par jour, index léger)."""
+    out = pathlib.Path(out or config.EXPORT_DIR)
+    dates = [d["date"] for d in db.rows(conn, """SELECT DISTINCT r.date FROM races r JOIN predictions p USING(race_id)
+             WHERE r.status='SETTLED' ORDER BY r.date DESC LIMIT ?""", (days,))]
+    index = []
+    for date in dates:
+        races = []
+        for r in db.rows(conn, """SELECT race_id, reunion, course, hippodrome, name, discipline, distance FROM races
+                                  WHERE date=? AND status='SETTLED' ORDER BY reunion, course""", (date,)):
+            rid = r["race_id"]
+            rn = {x["num"]: x for x in db.rows(conn, "SELECT num, name, odds, finish_pos, status FROM runners WHERE race_id=?", (rid,))}
+            pr = db.rows(conn, "SELECT num, rank, role, confidence, p_win FROM predictions WHERE race_id=? ORDER BY rank", (rid,))
+            if not pr:
+                continue
+            picks = [{"num": p["num"], "name": (rn.get(p["num"]) or {}).get("name"), "rank": p["rank"], "role": p["role"],
+                      "confidence": round(p["confidence"] or 0, 1), "odds": (rn.get(p["num"]) or {}).get("odds"),
+                      "finish_pos": (rn.get(p["num"]) or {}).get("finish_pos")} for p in pr[:3]]
+            arr = sorted((x for x in rn.values() if x["finish_pos"] and x["status"] == "PARTANT"), key=lambda x: x["finish_pos"])[:5]
+            win = arr[0]["num"] if arr else None
+            races.append({**r, "picks": picks, "arrival": [{"pos": a["finish_pos"], "num": a["num"], "name": a["name"], "odds": a["odds"]} for a in arr],
+                          "winner_found": bool(win and picks and picks[0]["num"] == win),
+                          "winner_in_top3": bool(win and win in [p["num"] for p in picks]),
+                          "top3_hits": len({p["num"] for p in picks} & {a["num"] for a in arr[:3]})})
+        if not races:
+            continue
+        _write(out / "memory" / f"{date}.json", {"date": date, "races": races})
+        n = len(races)
+        index.append({"date": date, "races": n, "winner_top1": sum(x["winner_found"] for x in races),
+                      "winner_top3": sum(x["winner_in_top3"] for x in races),
+                      "top3_hits": sum(x["top3_hits"] for x in races)})
+    _write(out / "memory" / "index.json", {"days": index})
+    return len(index)

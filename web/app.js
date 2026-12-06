@@ -38,7 +38,7 @@ async function init() {
   $("#date").textContent = state.index ? "Pronostics du " + new Date(state.index.date).toLocaleDateString("fr-FR", {weekday: "long", day: "numeric", month: "long"}) : "";
   document.querySelectorAll("#tabs button").forEach(b => b.onclick = () => {
     document.querySelectorAll("#tabs button").forEach(x => x.classList.toggle("on", x === b));
-    state.tab = b.dataset.d; render();
+    state.tab = b.dataset.d; state.reunion = null; state.memDay = null; render();
   });
   render();
 }
@@ -49,6 +49,8 @@ function render() {
 function renderImpl() {
   const app = $("#app");
   if (state.tab === "BILAN") return bilan(app);
+  if (state.tab === "MEMOIRE") return memoire(app);
+  if (state.tab === "REUNIONS") return reunions(app);
   if (!state.index) { app.innerHTML = '<div class="card">Aucune donnée pour le moment. Les pronostics sont générés chaque matin.</div>'; return; }
   const races = state.index.races.filter(r => r.discipline === state.tab);
   if (!races.length) { app.innerHTML = `<div class="card">Pas de course de ${LABEL[state.tab]} aujourd'hui.</div>`; return; }
@@ -59,7 +61,7 @@ function renderImpl() {
       <div class="row"><b>C${r.course}</b><span class="sp">${esc(r.name || "")}</span><span class="mut">${hhmm(r.start_ts)}</span></div>
       <div class="mut">${r.distance} m · ${esc(r.going || r.track_type || "")} · ${r.n} partants</div>
       <div style="margin-top:6px">${r.picks.map(p => `<span class="num">${p.num}</span> <b>${esc(p.name)}</b>
-        ${p.role ? `<span class="pill ${p.role}">${p.role}</span>` : ""} <span class="mut">${p.confidence}%</span>`).join("<br>")}</div>
+        ${p.role ? `<span class="pill ${p.role}">${p.role}</span>` : ""} <span class="mut">${p.confidence}%</span>${p.odds ? ` <span class="cote">${cote(p.odds)}</span>` : ""}`).join("<br>")}</div>
       ${r.winner ? `<div class="mut" style="margin-top:4px">Arrivée : n°${r.winner} gagnant ${r.picks[0]?.num === r.winner ? '<span class="ok">✔ trouvé</span>' : ""}</div>` : ""}
     </div>`).join("")).join("");
   app.querySelectorAll(".race").forEach(el => el.onclick = () => detail(el.dataset.id));
@@ -166,7 +168,7 @@ async function detailImpl(id) {
       <div class="row"><span class="num">${x.num}</span><b class="sp">${esc(x.name)}</b> ${shoeMini(x, r.discipline)}
         ${x.role ? `<span class="pill ${x.role}">${x.role}</span>` : ""}
         ${x.finish_pos ? `<span class="${x.finish_pos <= 3 ? "ok" : "mut"}">${x.finish_pos}ᵉ</span>` : ""}<span class="chev">›</span></div>
-      <div class="mut">${esc(x.jockey || "")} ${x.odds ? "· cote " + cote(x.odds) : ""}</div>
+      <div class="mut">${esc(x.jockey || "")} ${x.odds ? `<span class="cote">cote ${cote(x.odds)}</span>` : ""}</div>
       <div class="row" style="margin-top:4px"><span>Confiance <b>${(x.confidence || 0).toFixed(0)}%</b></span><span class="sp"></span>
         <span class="mut">Vict. ${pct(x.p_win || 0)} · Top3 ${pct(x.p_top3 || 0)}</span></div>
       <div class="bar"><i style="width:${(100 * (x.p_win || 0) / maxp).toFixed(0)}%"></i></div>
@@ -216,7 +218,7 @@ function horseImpl(id, num) {
   app.innerHTML = `<button class="back" id="back">← ${esc(r.name || "Course")}</button>
     <div class="card"><div class="row"><span class="num">${x.num}</span><b class="big sp">${esc(x.name)}</b>
       ${x.role ? `<span class="pill ${x.role}">${x.role}</span>` : ""}${x.finish_pos ? `<span class="${x.finish_pos <= 3 ? "ok" : "mut"}">${x.finish_pos}ᵉ</span>` : ""}</div>
-      <div class="mut">${esc(x.jockey || "")} ${x.odds ? "· cote " + cote(x.odds) : ""}</div>
+      <div class="mut">${esc(x.jockey || "")} ${x.odds ? `<span class="cote">cote ${cote(x.odds)}</span>` : ""}</div>
       <div class="row" style="margin-top:6px"><span>Confiance <b>${(x.confidence || 0).toFixed(0)}%</b></span><span class="sp"></span>
         <span class="mut">Vict. ${pct(x.p_win || 0)} · Top3 ${pct(x.p_top3 || 0)}</span></div>
       <div class="bar"><i style="width:${(100 * (x.p_win || 0) / maxp).toFixed(0)}%"></i></div>
@@ -245,6 +247,67 @@ function bilan(app) {
     <table>${s.calibration.map(c => `<tr><td>${c.bin}–${c.bin + 10}%</td><td>${pct(c.hit)} réel</td><td class="mut">${c.n} chevaux</td></tr>`).join("")}</table></div>` +
     learningCards() +
     `<div class="card"><b>Causes d'erreur détectées</b><table>${s.error_causes.map(e => `<tr><td>${esc(e.tags)}</td><td>${e.n}</td></tr>`).join("")}</table></div>`;
+}
+
+// ------------------------------------------------------------------ réunions : tous les partants, cotes comprises
+async function reunions(app) {
+  if (!state.index) { app.innerHTML = '<div class="card">Aucune donnée pour le moment.</div>'; return; }
+  if (state.reunion != null) return reunionDetail(app, state.reunion);
+  const by = {};
+  state.index.races.forEach(r => (by[r.reunion] ||= {h: r.hippodrome, rs: []}).rs.push(r));
+  app.innerHTML = Object.entries(by).map(([k, g]) => `<div class="card race" data-r="${esc(k)}" role="button" tabindex="0">
+    <div class="row"><b>R${esc(k)} · ${esc(g.h)}</b><span class="sp"></span><span class="chev">›</span></div>
+    <div class="mut">${pl(g.rs.length, "course", "courses")} · ${[...new Set(g.rs.map(r => LABEL[r.discipline]))].join(", ")} · ${g.rs.reduce((a, r) => a + (r.n || 0), 0)} partants</div></div>`).join("");
+  app.querySelectorAll("[data-r]").forEach(el => el.onclick = () => { state.reunion = el.dataset.r; render(); });
+}
+async function reunionDetail(app, k) {
+  const list = state.index.races.filter(r => String(r.reunion) === String(k));
+  app.innerHTML = "Chargement…";
+  const full = await Promise.all(list.map(async r => raceCache[r.race_id] || (raceCache[r.race_id] = await j(`data/races/${r.race_id}.json`))));
+  app.innerHTML = `<button class="back" id="back">← Réunions</button><h2>R${esc(k)} · ${esc(list[0]?.hippodrome || "")}</h2>` +
+    (full.some(r => r && (r.runners || []).some(x => x.odds)) ? "" : '<div class="card mut">Les cotes ne sont publiées par le PMU que le jour de la course : elles apparaîtront ici automatiquement (mise à jour le matin).</div>') +
+    list.map((m, i) => {
+      const r = full[i];
+      if (!r) return `<div class="card"><b>C${m.course} ${esc(m.name || "")}</b><div class="mut">Détail indisponible.</div></div>`;
+      const rs = [...(r.runners || [])].sort((a, b) => a.num - b.num);
+      return `<div class="card"><div class="row"><b>C${r.course}</b><span class="sp">${esc(r.name || "")}</span><span class="mut">${hhmm(r.start_ts)}</span></div>
+        <div class="mut">${dist(r.distance)} · ${LABEL[r.discipline] || ""} · ${esc(r.going || "")} · ${rs.length} partants</div>
+        <table class="partants"><tr><th>N°</th><th>Cheval</th><th>Jockey / driver</th><th>Cote</th><th>Conf.</th></tr>
+        ${rs.map(x => `<tr class="runner ${x.role || ""}" data-id="${esc(r.race_id)}" data-num="${x.num}"><td><span class="num">${x.num}</span></td>
+          <td><b>${esc(x.name)}</b> ${shoeMini(x, r.discipline)}${x.role ? ` <span class="pill ${x.role}">${x.role}</span>` : ""}<div class="mut">${esc(x.music || "")}</div></td>
+          <td class="mut">${esc(x.jockey || "")}</td><td class="cote">${cote(x.odds) || "–"}</td><td>${(x.confidence || 0).toFixed(0)}%</td></tr>`).join("")}</table></div>`;
+    }).join("");
+  $("#back").onclick = () => { state.reunion = null; render(); };
+  app.querySelectorAll("tr.runner").forEach(el => el.onclick = () => horse(el.dataset.id, Number(el.dataset.num)));
+  window.scrollTo(0, 0);
+}
+
+// ------------------------------------------------------------------ mémoire : pronostics passés vs arrivées
+async function memoire(app) {
+  if (state.memDay) return memoireDay(app, state.memDay);
+  app.innerHTML = "Chargement…";
+  const m = state.memory || (state.memory = await j("data/memory/index.json"));
+  if (!m || !m.days || !m.days.length) { app.innerHTML = '<div class="card">La mémoire se remplit après les premières arrivées : chaque jour passé y sera conservé (pronostics + arrivées).</div>'; return; }
+  const T = m.days.reduce((a, d) => ({n: a.n + d.races, w: a.w + d.winner_top1, t: a.t + d.winner_top3}), {n: 0, w: 0, t: 0});
+  app.innerHTML = `<div class="card"><b>Mémoire</b><div class="mut">${m.days.length} jours · ${T.n} courses · gagnant en tête de nos pronostics : <b>${pct(T.w / T.n)}</b> · dans nos 3 premiers : <b>${pct(T.t / T.n)}</b></div></div>` +
+    m.days.map(d => `<div class="card race" data-d="${d.date}" role="button" tabindex="0"><div class="row"><b>${new Date(d.date).toLocaleDateString("fr-FR", {weekday: "long", day: "numeric", month: "long"})}</b><span class="sp"></span><span class="chev">›</span></div>
+      <div class="mut">${d.races} courses · gagnant n°1 : ${d.winner_top1} · gagnant dans le top 3 : ${d.winner_top3} · ${(d.top3_hits / d.races).toFixed(1)} chevaux du top 3 retrouvés / course</div></div>`).join("");
+  app.querySelectorAll("[data-d]").forEach(el => el.onclick = () => { state.memDay = el.dataset.d; render(); });
+}
+async function memoireDay(app, date) {
+  app.innerHTML = "Chargement…";
+  const d = await j(`data/memory/${date}.json`);
+  const back = () => { state.memDay = null; render(); };
+  if (!d) { app.innerHTML = '<button class="back" id="back">← Mémoire</button><div class="card">Jour indisponible (réseau ?).</div>'; $("#back").onclick = back; return; }
+  app.innerHTML = `<button class="back" id="back">← Mémoire</button><h2>${new Date(date).toLocaleDateString("fr-FR", {weekday: "long", day: "numeric", month: "long", year: "numeric"})}</h2>` +
+    d.races.map(r => `<div class="card"><div class="row"><b>R${r.reunion}C${r.course} · ${esc(r.hippodrome)}</b><span class="sp"></span>
+      <span class="${r.winner_found ? "ok" : r.winner_in_top3 ? "mut" : "ko"}">${r.winner_found ? "✔ gagnant trouvé" : r.winner_in_top3 ? "gagnant dans le top 3" : "✘ gagnant raté"}</span></div>
+      <div class="mut">${esc(r.name || "")} · ${LABEL[r.discipline] || ""} · ${dist(r.distance)}</div>
+      <div style="margin-top:6px"><b>Notre pronostic</b><br>${r.picks.map(p => `<span class="num">${p.num}</span> ${esc(p.name || "")} ${p.role ? `<span class="pill ${p.role}">${p.role}</span>` : ""}
+        <span class="mut">${p.confidence}%</span>${p.odds ? ` <span class="cote">${cote(p.odds)}</span>` : ""} <span class="${p.finish_pos && p.finish_pos <= 3 ? "ok" : "mut"}">→ ${ordn(p.finish_pos)}</span>`).join("<br>")}</div>
+      <div style="margin-top:6px"><b>Arrivée</b><br>${r.arrival.map(a => `${ordn(a.pos)} <span class="num">${a.num}</span> ${esc(a.name || "")}${a.odds ? ` <span class="cote">${cote(a.odds)}</span>` : ""}`).join("<br>")}</div></div>`).join("");
+  $("#back").onclick = back;
+  window.scrollTo(0, 0);
 }
 
 const TREND = {"amélioration": "📈 en amélioration", "stable": "➖ stable", "dégradation": "📉 en dégradation"};

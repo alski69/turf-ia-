@@ -6,9 +6,29 @@ const LABEL = {PLAT:"Plat", ATTELE:"Trot attelé", MONTE:"Trot monté", OBSTACLE
 let state = {tab: "PLAT", index: null, stats: null, learning: null};
 
 async function j(path) {
-  try { const r = await fetch(path, {cache: "no-cache"}); if (!r.ok) throw 0; return await r.json(); }
+  const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), 15000);      // jamais d'attente infinie
+  try { const r = await fetch(path, {cache: "no-cache", signal: ctl.signal}); if (!r.ok) throw 0; return await r.json(); }
   catch { return null; }
+  finally { clearTimeout(t); }
 }
+
+// Remet l'appli à neuf : supprime le service worker et les caches, puis recharge (dépannage / ancienne version bloquée).
+async function purgeAndReload() {
+  try { for (const r of await navigator.serviceWorker.getRegistrations()) await r.unregister(); } catch {}
+  try { for (const k of await caches.keys()) await caches.delete(k); } catch {}
+  location.reload();
+}
+function showError(err, retry) {
+  console.error(err);
+  $("#app").innerHTML = `<button class="back" id="back">← Retour</button><div class="card"><b>Oups, l'affichage a rencontré un problème.</b>
+    <p class="mut">${esc(err && err.message || err)}</p>
+    <button class="btn" id="retry">Réessayer</button> <button class="btn alt" id="purge">Mettre à jour l'application</button></div>`;
+  $("#back").onclick = () => render();
+  $("#retry").onclick = () => retry ? retry() : render();
+  $("#purge").onclick = purgeAndReload;
+}
+window.addEventListener("error", e => { if ($("#app") && /^Chargement/.test($("#app").textContent.trim())) showError(e.error || e.message); });
+window.addEventListener("unhandledrejection", e => { if ($("#app") && /^Chargement/.test($("#app").textContent.trim())) showError(e.reason); });
 function hhmm(ts) { return ts ? new Date(ts).toLocaleTimeString("fr-FR", {hour: "2-digit", minute: "2-digit"}) : ""; }
 
 async function init() {
@@ -24,6 +44,9 @@ async function init() {
 }
 
 function render() {
+  try { renderImpl(); } catch (e) { showError(e); }
+}
+function renderImpl() {
   const app = $("#app");
   if (state.tab === "BILAN") return bilan(app);
   if (!state.index) { app.innerHTML = '<div class="card">Aucune donnée pour le moment. Les pronostics sont générés chaque matin.</div>'; return; }
@@ -124,10 +147,13 @@ function chainLine(c, mine) {
 
 // ------------------------------------------------------------------ vue course
 async function detail(id) {
+  try { await detailImpl(id); } catch (e) { showError(e, () => detail(id)); }
+}
+async function detailImpl(id) {
   const app = $("#app");
   app.innerHTML = "Chargement…";
   const r = raceCache[id] || await j(`data/races/${id}.json`);
-  if (!r) { app.innerHTML = '<button class="back" id="back">← Retour</button><div class="card">Course indisponible hors-ligne.</div>'; $("#back").onclick = render; return; }
+  if (!r) { app.innerHTML = '<button class="back" id="back">← Retour</button><div class="card">Course indisponible (réseau ?). <button class="btn" id="retry">Réessayer</button></div>'; $("#back").onclick = render; $("#retry").onclick = () => detail(id); return; }
   raceCache[id] = r;
   const runners = r.runners || [];
   const maxp = Math.max(0.0001, ...runners.map(x => x.p_win || 0));
@@ -157,6 +183,9 @@ async function detail(id) {
 
 // ------------------------------------------------------------------ vue cheval
 function horse(id, num) {
+  try { horseImpl(id, num); } catch (e) { showError(e, () => horse(id, num)); }
+}
+function horseImpl(id, num) {
   const r = raceCache[id], app = $("#app");
   const x = r && (r.runners || []).find(h => h.num === num);
   if (!x) { detail(id); return; }

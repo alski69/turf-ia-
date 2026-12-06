@@ -81,6 +81,7 @@ def export_day(conn, date_iso, out=None, predict=True):
         meta["weather"] = json.loads(race["weather_json"]) if race.get("weather_json") else None
         lines_by_horse = {str(n): horse_lines(n, line_data, names) for n in names}      # détail ; absent de la vue liste
         _write(out / "races" / f"{rid}.json", {**meta, "runners": res["runners"], "lines_by_horse": lines_by_horse,
+                                                "lines": [],           # compat. anciennes versions de l'app (ne plus l'utiliser)
                                                 "model": res["model"]})
         top = res["runners"][:3]
         summary.append({**meta, "n": n, "picks": [{"num": t["num"], "name": t["name"], "role": t["role"],

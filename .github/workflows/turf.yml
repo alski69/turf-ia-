@@ -57,6 +57,8 @@ jobs:
           git worktree add --detach /tmp/dw && cd /tmp/dw && git checkout --orphan data && git rm -rf . -q
           cp "$GITHUB_WORKSPACE"/data/turf.sqlite.gz . ; cp "$GITHUB_WORKSPACE"/data/models.tgz . 2>/dev/null || true
           git add -A && git commit -qm "data $(date -u +%F)" && git push -f origin data
+      - name: Versionner le site (cache-busting)
+        run: sed -i "s/__V__/${GITHUB_SHA::7}-$(date -u +%H%M)/g" web/index.html web/sw.js
       - uses: actions/upload-pages-artifact@v3
         with: {path: web}
       - id: deploy

@@ -1,14 +1,29 @@
-const SHELL = "turf-shell-v2", DATA = "turf-data-v1";
+// Version injectée au déploiement (sed __V__ -> SHA du commit) : chaque déploiement = nouveau cache = nouvelle appli.
+const V = "__V__";
+const SHELL = "turf-shell-" + V, DATA = "turf-data-v1";
 const FILES = ["./", "index.html", "style.css", "app.js", "icon.svg", "manifest.webmanifest"];
-self.addEventListener("install", e => { e.waitUntil(caches.open(SHELL).then(c => c.addAll(FILES))); self.skipWaiting(); });
-self.addEventListener("activate", e => e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k.startsWith("turf-shell-") && k !== SHELL).map(k => caches.delete(k)))).then(() => clients.claim())));
+
+self.addEventListener("install", e => {
+  // cache:"reload" contourne le cache HTTP de GitHub Pages (10 min) : on ne mémorise jamais une version périmée
+  e.waitUntil(caches.open(SHELL).then(c => Promise.all(FILES.map(f =>
+    fetch(new Request(f, {cache: "reload"})).then(r => r.ok ? c.put(f, r) : null).catch(() => null)))));
+  self.skipWaiting();
+});
+
+self.addEventListener("activate", e => e.waitUntil((async () => {
+  const old = (await caches.keys()).filter(k => k.startsWith("turf-shell-") && k !== SHELL);
+  await Promise.all(old.map(k => caches.delete(k)));
+  await clients.claim();
+  // une ancienne version était en place : on recharge les pages ouvertes pour qu'elles passent sur le nouveau code
+  if (old.length) for (const c of await clients.matchAll({type: "window"})) c.navigate(c.url).catch(() => {});
+})()));
+
+// Réseau d'abord (toujours la version fraîche), cache uniquement en secours hors-ligne.
 self.addEventListener("fetch", e => {
   const u = new URL(e.request.url);
-  if (u.origin !== location.origin) return;
-  if (u.pathname.includes("/data/")) {             // données : réseau d'abord, repli hors-ligne
-    e.respondWith(fetch(e.request).then(r => { caches.open(DATA).then(c => c.put(e.request, r.clone())); return r; })
-      .catch(() => caches.match(e.request)));
-  } else {                                          // coque : cache d'abord, mise à jour en arrière-plan
-    e.respondWith(caches.match(e.request).then(m => { const n = fetch(e.request).then(r => { caches.open(SHELL).then(c => c.put(e.request, r.clone())); return r; }).catch(() => m); return m || n; }));
-  }
+  if (e.request.method !== "GET" || u.origin !== location.origin) return;
+  e.respondWith(fetch(u.href, {cache: "no-cache"}).then(r => {
+    if (r.ok) { const copy = r.clone(); caches.open(u.pathname.includes("/data/") ? DATA : SHELL).then(c => c.put(e.request, copy)); }
+    return r;
+  }).catch(() => caches.match(e.request, {ignoreSearch: true})));
 });

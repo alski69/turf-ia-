@@ -40,3 +40,5 @@ table.kv td{padding:4px 6px 4px 0;vertical-align:top;border-bottom:1px solid var
 .lh{font-weight:700;margin-bottom:6px}.ln{padding:7px 0;border-top:1px solid var(--line)}.ln:first-of-type{border-top:0}
 .ln.beat{border-left:3px solid var(--ok);padding-left:8px}.ln.lost{border-left:3px solid var(--ko);padding-left:8px}.ln.chain{border-left:3px solid var(--acc);padding-left:8px}
 .gt{color:var(--acc);font-weight:800;margin:0 2px}
+
+.btn{border:0;border-radius:10px;padding:9px 14px;background:var(--g);color:#fff;font-weight:700;font-size:14px;margin:4px 6px 0 0}.btn.alt{background:var(--line);color:var(--ink)}

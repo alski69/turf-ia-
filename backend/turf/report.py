@@ -10,6 +10,33 @@ def _ll(m):
     return round(sum(x["logloss"] for x in m) / len(m), 3) if m else None
 
 
+def leak_check(conn, disc, last=600):
+    """Détecteur de fuite : classe les chevaux avec UNE variable à la fois. Une variable honnête trouve rarement le gagnant plus
+    de 2,5 fois mieux que le hasard ; au-delà, le futur s'est probablement glissé dans les données."""
+    rows = db.rows(conn, """SELECT p.race_id, p.z_json, ru.finish_pos FROM predictions p JOIN runners ru USING(race_id, num)
+        WHERE p.race_id IN (SELECT race_id FROM race_metrics WHERE discipline=? ORDER BY date DESC LIMIT ?)""", (disc, last))
+    races = {}
+    for r in rows:
+        races.setdefault(r["race_id"], []).append((json.loads(r["z_json"]), r["finish_pos"]))
+    hit, n, size = {}, 0, 0
+    for l in races.values():
+        if len(l) < 4 or not any(fp == 1 for _, fp in l):
+            continue
+        n += 1; size += len(l)
+        for f in l[0][0]:
+            vals = [z.get(f, 0.0) for z, _ in l]
+            if max(vals) == min(vals):
+                continue
+            hit[f] = hit.get(f, 0) + (max(l, key=lambda t: t[0].get(f, 0.0))[1] == 1)
+    if n < 100 or not hit:
+        return None
+    chance = n / size
+    f, h = max(hit.items(), key=lambda kv: kv[1])
+    rate = h / n
+    return {"feature": LABELS.get(f, f), "top1": round(rate, 3), "chance": round(chance, 3),
+            "suspect": rate > max(0.30, 2.5 * chance)}
+
+
 def build(conn):
     out = {"disciplines": {}, "events": db.get_state(conn, "GLOBAL", "events", [])}
     for disc in config.DISCIPLINES:
@@ -32,6 +59,11 @@ def build(conn):
                                   FROM post_mortem pm JOIN races r USING(race_id) JOIN runners ru USING(race_id, num)
                                   WHERE r.discipline=? AND ((pm.pred_rank<=3 AND (pm.actual_pos IS NULL OR pm.actual_pos>8))
                                   OR (pm.actual_pos<=3 AND pm.pred_rank>=8)) ORDER BY r.date DESC LIMIT 6""", (disc,))
+        lk = leak_check(conn, disc)
+        if lk and lk["suspect"]:
+            out["events"] = out["events"] + [{"date": m[0]["date"], "type": "FUITE_POSSIBLE", "discipline": disc,
+                "text": f"{SPECS[disc]['label']} : « {lk['feature']} » devine le gagnant dans {lk['top1']:.0%} des courses "
+                        f"(hasard {lk['chance']:.0%}) — fuite de données possible, résultats à ne pas croire"}]
         out["disciplines"][disc] = {
             "label": SPECS[disc]["label"], "races_scored": len(m), "logloss_recent": _ll(recent),
             "logloss_previous": _ll(prev) if prev else None, "trend": trend,

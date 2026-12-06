@@ -9,7 +9,7 @@ TODAY = lambda: dt.datetime.now(ZoneInfo("Europe/Paris")).date().isoformat()
 
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="turf")
-    ap.add_argument("cmd", choices=["collect", "predict", "results", "train", "export", "daily", "nightly", "evening", "morning", "backfill", "replay", "demo"])
+    ap.add_argument("cmd", choices=["collect", "predict", "results", "train", "export", "daily", "nightly", "evening", "morning", "backfill", "replay", "repair", "demo"])
     ap.add_argument("--date", default=None)
     ap.add_argument("--days", type=int, default=30)
     ap.add_argument("--no-history", action="store_true")
@@ -47,6 +47,13 @@ def main(argv=None):
             for d in config.DISCIPLINES:
                 print(training.train(conn, d))
         export.export_day(conn, day); export.export_stats(conn)
+    elif a.cmd == "repair":                      # répare les dates d'historique, remet l'apprentissage à zéro, rejoue proprement
+        from . import maintenance, replay
+        print(maintenance.fix_hist_dates(conn)); maintenance.reset_learning(conn)
+        print(replay.replay(conn))
+        for d in config.DISCIPLINES:
+            print(training.train(conn, d))
+        print({"date": day, "races_exported": export.export_day(conn, day)}); export.export_stats(conn)
     elif a.cmd == "replay":                      # rattrapage : l'app « rejoue » et apprend de l'historique déjà couru
         from . import replay
         print(replay.replay(conn, limit=a.limit))

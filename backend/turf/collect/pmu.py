@@ -3,6 +3,7 @@ Les parseurs sont des fonctions pures, tolérantes aux champs absents : un champ
 tout le pipeline, il dégrade juste une feature. À VALIDER sur le premier run réel (voir tests/fixtures)."""
 from __future__ import annotations
 import datetime as dt, json, logging, re, time
+from zoneinfo import ZoneInfo
 import requests
 from requests.adapters import HTTPAdapter
 from urllib3.util.retry import Retry
@@ -93,8 +94,13 @@ _SHOES = {"DEFERRE_ANTERIEURS_POSTERIEURS": "D4", "DEFERRE_ANTERIEURS": "DA", "D
           "DEFERRE_4": "D4"}
 
 
+_PARIS = ZoneInfo("Europe/Paris")
+
+
 def _date_iso(ms):
-    return dt.datetime.fromtimestamp(ms / 1000, dt.timezone.utc).date().isoformat() if ms else None
+    """Date LOCALE (Paris) du timestamp PMU. En UTC, ~1/3 des courses étaient datées la veille, ce qui les faisait
+    apparaître dans leur propre historique (fuite de données)."""
+    return dt.datetime.fromtimestamp(ms / 1000, _PARIS).date().isoformat() if ms else None
 
 
 # ------------------------------------------------------------------ parseurs purs

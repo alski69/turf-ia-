@@ -213,3 +213,38 @@ def test_guard_reverts_harmful_learning(conn):
     res = feedback.guard_weights(conn, "PLAT")
     assert res["checked"] and res["reverted"] and db.get_state(conn, "PLAT", "weights") == {}
     assert db.get_state(conn, "GLOBAL", "events")[-1]["type"] == "ROLLBACK"
+
+
+def test_pmu_dates_use_paris_time():
+    # minuit à Paris = 23h UTC la veille (hiver) ou 22h UTC (été) : la course doit être datée du jour LOCAL
+    assert pmu._date_iso(1796166000000) == "2026-12-02"       # 2026-12-01T23:00Z
+    assert pmu._date_iso(1782943200000) == "2026-07-02"       # 2026-07-01T22:00Z
+    assert pmu._date_iso(None) is None
+
+
+def test_fix_hist_dates_merges_without_duplicates(conn):
+    from turf import maintenance
+    conn.execute("INSERT INTO races(race_id,date,hippodrome,name,discipline,distance,status) VALUES('r','2026-10-21','VINCENNES','PRIX X','ATTELE',2700,'SETTLED')")
+    # la même course, datée la veille (bug UTC) ; un doublon correct existe aussi pour le cheval B
+    _hist(conn, "2026-10-20|VINCENNES|2700|PRIX X", "2026-10-20", "ATTELE", 2700, [("A", 1, None, 73.0, None), ("B", 2, None, 74.0, None)])
+    conn.execute("UPDATE hist_races SET hippodrome='VINCENNES', name='PRIX X'")
+    out = maintenance.fix_hist_dates(conn)
+    assert out["redated"] == 1
+    assert conn.execute("SELECT date FROM hist_races").fetchone()[0] == "2026-10-21"
+    assert conn.execute("SELECT COUNT(*) FROM hist_results WHERE hist_id='2026-10-21|VINCENNES|2700|PRIX X'").fetchone()[0] == 2
+
+
+def test_leak_detector_flags_a_leaky_feature(conn):
+    from turf import report
+    names = engine.feature_names("PLAT")
+    for i in range(120):
+        rid = f"L{i}"
+        conn.execute("INSERT INTO races(race_id,date,hippodrome,name,discipline,distance,status) VALUES(?,?,?,?,?,?,?)", (rid, "2026-01-01", "X", rid, "PLAT", 1600, "SETTLED"))
+        conn.execute("INSERT INTO race_metrics VALUES(?,?,?,?,?,?,?,?)", (rid, "2026-01-01", "PLAT", 1, .2, 0, 1.0, ""))
+        for n in range(1, 9):
+            z = {f: 0.0 for f in names}; z["h2h_net"] = 2.0 if n == 1 else 0.0           # le gagnant est « révélé » par une variable
+            conn.execute("INSERT INTO runners(race_id,num,horse_key,name,status,finish_pos) VALUES(?,?,?,?,?,?)", (rid, n, f"H{n}", f"H{n}", "PARTANT", n))
+            conn.execute("INSERT INTO predictions(race_id,num,heur_score,z_json) VALUES(?,?,?,?)", (rid, n, 0.0, json.dumps(z)))
+    lk = report.leak_check(conn, "PLAT")
+    assert lk["suspect"] and lk["top1"] == 1.0
+    assert any(e["type"] == "FUITE_POSSIBLE" for e in report.build(conn)["events"])

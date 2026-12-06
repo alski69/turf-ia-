@@ -7,6 +7,12 @@ from . import db, config, engine, export, feedback, training
 TODAY = lambda: dt.datetime.now(ZoneInfo("Europe/Paris")).date().isoformat()
 
 
+def target_day():
+    """Jour à publier : à partir de 21h (Paris) on montre le lendemain, sinon le jour même."""
+    now = dt.datetime.now(ZoneInfo("Europe/Paris"))
+    return (now.date() + dt.timedelta(days=1 if now.hour >= 21 else 0)).isoformat()
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="turf")
     ap.add_argument("cmd", choices=["collect", "predict", "results", "train", "export", "daily", "nightly", "evening", "morning", "backfill", "replay", "repair", "demo"])
@@ -30,7 +36,7 @@ def main(argv=None):
     if a.cmd == "collect":
         print(collect_all(day, history=not a.no_history))
     elif a.cmd == "predict" or a.cmd == "export":
-        print({"races_exported": export.export_day(conn, day)}); export.export_stats(conn)
+        print({"races_exported": export.export_day(conn, a.date or target_day())}); export.export_stats(conn)
     elif a.cmd == "results":
         print(pmu().collect_results(conn, day))
     elif a.cmd == "train":
@@ -53,13 +59,15 @@ def main(argv=None):
         print(replay.replay(conn))
         for d in config.DISCIPLINES:
             print(training.train(conn, d))
-        print({"date": day, "races_exported": export.export_day(conn, day)}); export.export_stats(conn)
+        pub = a.date or target_day()
+        print({"date": pub, "races_exported": export.export_day(conn, pub)}); export.export_stats(conn)
     elif a.cmd == "replay":                      # rattrapage : l'app « rejoue » et apprend de l'historique déjà couru
         from . import replay
         print(replay.replay(conn, limit=a.limit))
         for d in config.DISCIPLINES:
             print(training.train(conn, d))
-        print({"date": day, "races_exported": export.export_day(conn, day)}); export.export_stats(conn)
+        pub = a.date or target_day()
+        print({"date": pub, "races_exported": export.export_day(conn, pub)}); export.export_stats(conn)
     elif a.cmd == "evening":                     # 21h Paris : arrivées du jour -> apprentissage -> pronostics de DEMAIN
         tomorrow = (dt.date.fromisoformat(day) + dt.timedelta(days=1)).isoformat()
         for d in (day, (dt.date.fromisoformat(day) - dt.timedelta(days=1)).isoformat()):

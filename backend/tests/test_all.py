@@ -148,3 +148,13 @@ def test_weather_and_sources(conn, monkeypatch):
     monkeypatch.setattr(sources, "SOURCES", [("pmu", lambda *a: 1 / 0), ("meteo", lambda *a: {"ok": 1})])
     rep = sources.collect_all(conn, "2026-06-04")
     assert "error" in rep["pmu"] and rep["meteo"] == {"ok": 1}
+
+
+def test_collect_results_creates_missing_race(conn, monkeypatch):
+    """Régression : une course jamais collectée le matin doit quand même être enregistrée et réglée le soir."""
+    prog, part = json.loads((FX / "programme.json").read_text()), json.loads((FX / "participants.json").read_text())
+    monkeypatch.setattr(pmu, "get_json", lambda path: part if path.endswith("/participants") else prog)
+    out = pmu.collect_results(conn, "2026-12-05")
+    assert len(out) == 1
+    assert conn.execute("SELECT status FROM races WHERE race_id='20261205_R1_C3'").fetchone()[0] == "SETTLED"
+    assert conn.execute("SELECT COUNT(*) FROM hist_results").fetchone()[0] >= 2

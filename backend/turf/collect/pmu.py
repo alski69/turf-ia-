@@ -242,9 +242,11 @@ def collect_results(conn, date_iso):
         if not r["_arrival"]:
             continue
         ex = conn.execute("SELECT status FROM races WHERE race_id=?", (r["race_id"],)).fetchone()
-        if not ex or ex["status"] == "SETTLED":
+        if ex and ex["status"] == "SETTLED":
             continue
         try:
+            if not ex:   # course jamais collectée (ex: collecte du matin ratée) : on la crée pour l'historique/l'entraînement
+                db.upsert(conn, "races", {**{k: v for k, v in r.items() if not k.startswith("_")}, "status": "SCHEDULED"})
             path = f"{base}/R{r['reunion']}/C{r['course']}/participants"
             for row in parse_participants(get_json(path), r):
                 db.upsert(conn, "runners", row)

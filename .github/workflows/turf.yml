@@ -1,7 +1,7 @@
 name: turf
 on:
   schedule:
-    - cron: "30 5 * * *"     # matin (≈07h30 Paris) : programme -> pronostics -> publication
+    - cron: "0 20 * * *"     # soir (21h00 Paris)
     - cron: "45 21 * * *"    # soir : arrivées -> auto-correction -> ré-entraînement -> publication
   workflow_dispatch:
     inputs:

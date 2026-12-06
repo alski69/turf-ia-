@@ -41,7 +41,7 @@ def fetch(hippodrome, date_iso):
     if not c:
         return None
     r = pmu.SESSION.get(URL, params={"latitude": c[0], "longitude": c[1], "timezone": "Europe/Paris", "past_days": 3,
-        "forecast_days": 1, "daily": "precipitation_sum,temperature_2m_max,wind_speed_10m_max"}, timeout=20)
+        "forecast_days": 3, "daily": "precipitation_sum,temperature_2m_max,wind_speed_10m_max"}, timeout=20)
     r.raise_for_status()
     return parse_weather(r.json(), date_iso)
 

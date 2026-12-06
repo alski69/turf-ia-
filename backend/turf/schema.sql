@@ -43,6 +43,7 @@ CREATE TABLE IF NOT EXISTS hist_results(
   code TEXT DEFAULT 'OK',             -- OK | DQ | ARRET | TOMBE
   weight REAL, rk REAL,               -- rk en secondes/km (trot & plat)
   margin REAL,                        -- longueurs derrière le vainqueur (plat/obstacle)
+  name TEXT,                          -- nom d'affichage (lignes indirectes : adversaires qui ne courent pas aujourd'hui)
   PRIMARY KEY(hist_id, horse_key));
 CREATE INDEX IF NOT EXISTS ix_hres_horse ON hist_results(horse_key);
 

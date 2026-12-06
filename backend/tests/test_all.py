@@ -55,7 +55,7 @@ def _hist(conn, hid, date, disc, dist, rows):
     conn.execute("INSERT INTO hist_races(hist_id,date,hippodrome,name,discipline,distance,field_size) VALUES(?,?,?,?,?,?,?)",
                  (hid, date, "X", hid, disc, dist, len(rows)))
     for k, place, w, rk, mg in rows:
-        conn.execute("INSERT INTO hist_results VALUES(?,?,?,?,?,?,?)", (hid, k, place, "OK", w, rk, mg))
+        conn.execute("INSERT INTO hist_results(hist_id,horse_key,place,code,weight,rk,margin) VALUES(?,?,?,?,?,?,?)", (hid, k, place, "OK", w, rk, mg))
 
 
 def test_lines_weight_adjustment_plat(conn):
@@ -248,3 +248,99 @@ def test_leak_detector_flags_a_leaky_feature(conn):
     lk = report.leak_check(conn, "PLAT")
     assert lk["suspect"] and lk["top1"] == 1.0
     assert any(e["type"] == "FUITE_POSSIBLE" for e in report.build(conn)["events"])
+
+
+def test_per_horse_lines_direct_and_indirect(conn):
+    """Lignes d'un cheval : « Bat » / « Derrière » avec dates, et chaîne indirecte A > B > X avec l'intermédiaire nommé."""
+    from turf import export
+    # course 1 (avril) : A bat B ; course 2 (mai) : C bat A ; course 3 : B bat X (B ne court pas aujourd'hui) ; course 4 : Y bat B
+    _hist(conn, "h1", "2026-04-01", "PLAT", 1600, [("A", 1, 58, None, 0.0), ("B", 2, 58, None, 2.0)])
+    _hist(conn, "h2", "2026-05-01", "PLAT", 1600, [("C", 1, 58, None, 0.0), ("A", 2, 58, None, 1.0)])
+    _hist(conn, "h3", "2026-05-20", "PLAT", 1600, [("Z", 1, 58, None, 0.0), ("X", 2, 58, None, 3.0)])
+    _hist(conn, "h4", "2026-06-02", "PLAT", 1600, [("Z", 1, 58, None, 0.0), ("B", 2, 58, None, 1.0)])
+    conn.execute("UPDATE hist_results SET name='BRAVO' WHERE horse_key='B'")
+    conn.execute("UPDATE hist_results SET name='ZEPHYR' WHERE horse_key='Z'")
+    conn.execute("UPDATE hist_races SET hippodrome='LONGCHAMP'")
+    race = {"race_id": "r", "date": "2026-07-01", "discipline": "PLAT", "distance": 1600}
+    rn = [{"num": 1, "horse_key": "A", "name": "ALPHA", "weight": 58}, {"num": 2, "horse_key": "C", "name": "CHARLIE", "weight": 58},
+          {"num": 3, "horse_key": "X", "name": "XENON", "weight": 58}]
+    ld = lines.compute_lines(conn, race, rn)
+    names = {1: "ALPHA", 2: "CHARLIE", 3: "XENON"}
+    a = export.horse_lines(1, ld, names)
+    assert a["beat"] == [] or all(b["num"] != 1 for b in a["beat"])
+    assert [l["name"] for l in a["lost"]] == ["CHARLIE"] and a["lost"][0]["date"] == "2026-05-01" and a["lost"][0]["place"] == 2
+    assert a["lost_count"] == 1 and a["beat_count"] == 0 and a["field"] == 2
+    c = export.horse_lines(2, ld, names)
+    assert c["beat"][0]["name"] == "ALPHA" and c["beat"][0]["opp_place"] == 2 and c["beat_count"] == 1
+    # chaînes : toutes nommées, jamais entre un cheval et lui-même, jamais doublonnées avec une confrontation directe
+    assert all(ch["via"] and ch["a"] != ch["x"] for ch in ld["chains"])
+    assert not any({ch["a"], ch["x"]} == {p["a"], p["b"]} for ch in ld["chains"] for p in ld["pairs"])
+
+
+def test_indirect_chain_names_non_runner(conn):
+    from turf import export
+    _hist(conn, "h1", "2026-04-01", "PLAT", 1600, [("A", 1, 58, None, 0.0), ("B", 2, 58, None, 2.0)])   # A bat B
+    _hist(conn, "h2", "2026-05-01", "PLAT", 1600, [("B", 1, 58, None, 0.0), ("X", 2, 58, None, 1.5)])   # B bat X
+    conn.execute("UPDATE hist_results SET name='BRAVO' WHERE horse_key='B'")
+    race = {"race_id": "r", "date": "2026-07-01", "discipline": "PLAT", "distance": 1600}
+    rn = [{"num": 1, "horse_key": "A", "name": "ALPHA", "weight": 58}, {"num": 2, "horse_key": "X", "name": "XENON", "weight": 58}]
+    ld = lines.compute_lines(conn, race, rn)
+    names = {1: "ALPHA", 2: "XENON"}
+    x, a = export.horse_lines(2, ld, names), export.horse_lines(1, ld, names)
+    up = x["indirect_up"][0]
+    assert (up["a_name"], up["via"], up["x_name"], up["d1"], up["d2"]) == ("ALPHA", "BRAVO", "XENON", "2026-04-01", "2026-05-01")
+    assert a["indirect_down"][0]["x"] == 2 and not a["beat"] and not a["lost"]      # jamais rencontrés directement
+
+
+def test_trainer_context_and_music_tokens(conn):
+    from turf import features, music
+    assert music.tokens("1a1a(24)0aDa") == ["1a", "1a", "(24)", "0a", "Da"]
+    synthetic.simulate(conn, "PLAT", days=12, races_per_day=3, predict_from=999, start="2026-11-01")
+    conn.execute("UPDATE races SET reunion=1")
+    rid = conn.execute("SELECT race_id FROM races ORDER BY date DESC, race_id DESC LIMIT 1").fetchone()[0]
+    race, runners = features.race_inputs(conn, rid)
+    ctx = features.trainer_context(conn, race, runners)
+    c = next(v for v in ctx.values() if v)
+    assert c["today_runs"] >= 1 and c["meeting_runs"] >= 1 and c["today_horses"] >= 1 and c["coverage_days"] >= 5
+    assert len(c["today_races"]) == len(set(c["today_races"])) == c["today_runs"]      # courses distinctes, sans doublon
+    assert c["stats"]["d75"] is None or c["stats"]["d75"]["runs"] >= c["stats"]["d75"]["wins"]
+    runners[0]["trainer"] = None
+    assert features.trainer_context(conn, race, runners)[runners[0]["num"]] is None      # champ manquant toléré
+
+
+def test_export_exposes_horse_detail(conn, tmp_path):
+    from turf import export
+    synthetic.simulate(conn, "ATTELE", days=15, races_per_day=3, predict_from=999, start="2026-11-01")
+    d = conn.execute("SELECT MAX(date) FROM races").fetchone()[0]
+    export.export_day(conn, d, out=tmp_path, predict=False)
+    idx = json.loads((tmp_path / "index.json").read_text())
+    assert "lines_by_horse" not in idx["races"][0] and "music_tokens" not in json.dumps(idx)       # liste légère
+    r = json.loads((tmp_path / "races" / f"{idx['races'][0]['race_id']}.json").read_text())
+    h = r["runners"][0]
+    assert {"music", "music_tokens", "shoes", "trainer", "trainer_ctx"} <= set(h)
+    lb = r["lines_by_horse"][str(h["num"])]
+    assert {"beat", "lost", "beat_count", "lost_count", "field", "indirect_up", "indirect_down"} <= set(lb)
+
+
+def test_duplicate_hist_races_merge_and_never_recreate(conn):
+    """Même course sous deux libellés d'hippodrome et à 1 jour d'écart (bug UTC) : fusionnée, marges conservées, rien recréé."""
+    from turf import maintenance
+    ks = ["A", "B", "C", "D"]
+    _hist(conn, "2026-11-10|MONS|2300|PRIX T", "2026-11-10", "ATTELE", 2300, [(k, i + 1, None, 75 + i * .5, None) for i, k in enumerate(ks)])
+    conn.execute("UPDATE hist_races SET hippodrome='MONS', name='PRIX T' WHERE 1")
+    _hist(conn, "2026-11-11|MONS (GHLIN)|2300|PRIX T", "2026-11-11", "ATTELE", 2300, [(k, i + 1, None, None, None) for i, k in enumerate(ks)])
+    conn.execute("UPDATE hist_races SET name='PRIX T' WHERE hist_id LIKE '2026-11-11%'")
+    assert maintenance.merge_duplicate_hist(conn)["merged_duplicates"] == 1
+    rows = conn.execute("SELECT hist_id, date FROM hist_races").fetchall()
+    assert [tuple(r) for r in rows] == [("2026-11-11|MONS (GHLIN)|2300|PRIX T", "2026-11-11")]       # la plus récente est conservée
+    assert conn.execute("SELECT COUNT(*) FROM hist_results WHERE rk IS NOT NULL").fetchone()[0] == 4  # rk repris de l'autre copie
+    assert db.find_equivalent_hist(conn, "2026-11-11", 2300, "PRIX T") == "2026-11-11|MONS (GHLIN)|2300|PRIX T"
+
+
+def test_export_dedupes_display_lines():
+    from turf import export
+    p = lambda d: {"a": 1, "b": 2, "a_name": "A", "b_name": "B", "date": d, "hippodrome": "X", "dist": 2300, "place_a": 7, "place_b": 6,
+                   "edge_a": 0.5, "unit": "s"}
+    ld = {"pairs": [p("2026-11-10"), p("2026-11-11")], "chains": []}
+    out = export.horse_lines(1, ld, {1: "A", 2: "B"})
+    assert len(out["beat"]) == 1 and out["beat"][0]["date"] == "2026-11-11"

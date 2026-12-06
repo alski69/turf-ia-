@@ -11,7 +11,25 @@ def connect(path=None):
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA journal_mode=WAL")
     conn.executescript(SCHEMA.read_text())
+    _migrate(conn)
     return conn
+
+
+def _migrate(conn):
+    """Migrations idempotentes des bases créées avant l'évolution du schéma."""
+    cols = {r["name"] for r in conn.execute("PRAGMA table_info(hist_results)")}
+    if "name" not in cols:
+        conn.execute("ALTER TABLE hist_results ADD COLUMN name TEXT")
+    # noms connus via nos propres partants (les autres seront renseignés à la prochaine collecte)
+    conn.execute("""UPDATE hist_results SET name=(SELECT r.name FROM runners r WHERE r.horse_key=hist_results.horse_key LIMIT 1)
+                    WHERE name IS NULL""")
+    conn.commit()
+
+
+def find_equivalent_hist(conn, date, distance, name):
+    """hist_id d'une course déjà connue sous un autre libellé d'hippodrome (« MONS » vs « MONS (GHLIN) »)."""
+    r = conn.execute("SELECT hist_id FROM hist_races WHERE date=? AND distance IS ? AND name IS ? LIMIT 1", (date, distance, name)).fetchone()
+    return r["hist_id"] if r else None
 
 
 def upsert(conn, table, row: dict, replace=True):

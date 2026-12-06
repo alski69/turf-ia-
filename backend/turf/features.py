@@ -2,7 +2,7 @@
 from __future__ import annotations
 import json, math, statistics
 from collections import defaultdict
-from datetime import date
+from datetime import date, timedelta
 from . import music as mu
 from .db import rows
 from .disciplines import SPECS, MUSIC_DISCS
@@ -174,3 +174,36 @@ def race_inputs(conn, race_id):
     race = rows(conn, "SELECT * FROM races WHERE race_id=?", (race_id,))[0]
     runners = rows(conn, "SELECT * FROM runners WHERE race_id=? AND status='PARTANT' ORDER BY num", (race_id,))
     return race, runners
+
+
+def trainer_context(conn, race, runners):
+    """Par partant : stats de l'entraîneur (12 mois / 75 jours, d'après NOTRE base) et engagements dans la réunion / aujourd'hui.
+    Retourne {num: {...}}. Tout champ inconnu vaut None : l'interface sait l'ignorer."""
+    d0 = date.fromisoformat(race["date"])
+    first = conn.execute("SELECT MIN(date) FROM races WHERE status='SETTLED'").fetchone()[0]
+    coverage = (d0 - date.fromisoformat(first)).days if first else 0
+    out = {}
+    for r in runners:
+        tr = r.get("trainer")
+        if not tr:
+            out[r["num"]] = None
+            continue
+        st = {}
+        for label, days in (("d365", 365), ("d75", 75)):
+            since = (d0 - timedelta(days=days)).isoformat()
+            q = conn.execute("""SELECT COUNT(*) n, COALESCE(SUM(ru.finish_pos=1),0) w, COALESCE(SUM(ru.finish_pos<=3),0) p
+                FROM runners ru JOIN races ra USING(race_id) WHERE ru.trainer=? AND ra.date<? AND ra.date>=?
+                AND ra.status='SETTLED' AND ru.status='PARTANT'""", (tr, race["date"], since)).fetchone()
+            st[label] = {"runs": q["n"], "wins": q["w"], "places": q["p"]} if q["n"] else None
+        today = conn.execute("""SELECT ra.race_id, ra.reunion, ra.course, ru.horse_key FROM runners ru JOIN races ra USING(race_id)
+            WHERE ru.trainer=? AND ra.date=? AND ru.status='PARTANT' ORDER BY ra.reunion, ra.course""", (tr, race["date"])).fetchall()
+        meeting = [t for t in today if t["reunion"] == race["reunion"]]
+        uniq = lambda rows, f: list(dict.fromkeys(f(t) for t in rows))            # dédoublonne en gardant l'ordre
+        out[r["num"]] = {
+            "name": tr, "stats": st, "coverage_days": coverage,
+            "meeting_horses": len({t["horse_key"] for t in meeting}),             # chevaux engagés dans la réunion
+            "meeting_runs": len(uniq(meeting, lambda t: t["race_id"])),           # courses distinctes de la réunion
+            "today_horses": len({t["horse_key"] for t in today}),                 # chevaux engagés aujourd'hui (toutes réunions)
+            "today_runs": len(uniq(today, lambda t: t["race_id"])),               # courses distinctes aujourd'hui
+            "today_races": uniq(today, lambda t: f"R{t['reunion']}C{t['course']}")[:8]}
+    return out

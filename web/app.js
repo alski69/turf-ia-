@@ -42,30 +42,163 @@ function render() {
   app.querySelectorAll(".race").forEach(el => el.onclick = () => detail(el.dataset.id));
 }
 
+// ------------------------------------------------------------------ helpers d'affichage (tolérants aux champs absents)
+const TROT = ["ATTELE", "MONTE"];
+const raceCache = {};
+const pl = (n, one, many) => `${n} ${n > 1 ? many : one}`;
+const ordn = n => n == null ? "non classé" : n === 1 ? "1ᵉʳ" : n + "ᵉ";
+const dfr = iso => { const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso || ""); return m ? `${m[3]}/${m[2]}/${m[1].slice(2)}` : (iso || "?"); };
+const dist = d => d ? Number(d).toLocaleString("fr-FR") + " m" : "";
+const nf1 = v => Number(v).toFixed(1).replace(".", ",");
+const cote = v => (v == null || !isFinite(v)) ? "" : (v >= 100 ? Math.round(v) : nf1(v));
+
+function musicHtml(x) {
+  const t = Array.isArray(x.music_tokens) && x.music_tokens.length ? x.music_tokens : String(x.music || "").match(/\(\d+\)|[0-9DATRdatr][amphscAMPHSC]/g) || [];
+  if (!t.length) return '<span class="mut">Musique indisponible</span>';
+  return `<div class="music">${t.map(k => {
+    if (k[0] === "(") return `<span class="yr">${esc(k)}</span>`;
+    const c = k[0].toUpperCase();
+    const cls = c === "1" ? "m1" : (c === "2" || c === "3") ? "m23" : "DATR".includes(c) ? "mf" : "m0";
+    return `<span class="mt ${cls}">${esc(k)}</span>`;
+  }).join("")}</div>`;
+}
+
+const SHOE_SVG = dashed => `<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M6 20V10a6 6 0 0 1 12 0v10" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"${dashed ? ' stroke-dasharray="1 5"' : ""}/></svg>`;
+const SHOES = {
+  D4: ["shoe-d4", true, "D4", "Déferré des 4 pieds"],
+  DA: ["shoe-da", true, "DA", "Antérieurs déferrés"],
+  DP: ["shoe-dp", true, "DP", "Postérieurs déferrés"],
+  FERRE: ["shoe-f", false, "", "Ferré"]
+};
+function equipBadges(x, disc) {
+  const out = [];
+  if (TROT.includes(disc) && x.shoes) {
+    const s = SHOES[x.shoes];
+    if (s) out.push(`<span class="badge ${s[0]}" title="${esc(s[3])}">${SHOE_SVG(s[1])}${s[2] ? `<b>${s[2]}</b> ` : ""}${esc(s[3])}</span>`);
+  }
+  if (x.blinkers) out.push('<span class="badge b-eye" title="Œillères">👁 Œillères</span>');
+  if (x.unraced) out.push('<span class="badge b-new">Inédit</span>');
+  return out.join(" ");
+}
+const shoeMini = (x, disc) => (TROT.includes(disc) && SHOES[x.shoes] && SHOES[x.shoes][1])
+  ? `<span class="badge ${SHOES[x.shoes][0]} mini">${SHOE_SVG(true)}<b>${SHOES[x.shoes][2]}</b></span>` : "";
+
+function trainerHtml(x) {
+  const c = x.trainer_ctx;
+  if (!x.trainer && !c) return '<div class="mut">Entraîneur non renseigné.</div>';
+  const name = esc(x.trainer || (c && c.name) || "—");
+  if (!c) return `<div><b>${name}</b></div><div class="mut">Statistiques indisponibles.</div>`;
+  const st = (s, label, win) => {
+    if (!s || !s.runs) return `<tr><td>${label}</td><td class="mut">pas de données</td></tr>`;
+    const note = c.coverage_days != null && c.coverage_days < win ? ` <span class="mut">(sur ${c.coverage_days} j de notre base)</span>` : "";
+    return `<tr><td>${label}</td><td><b>${s.wins}</b> vict. / ${s.runs} courses (${Math.round(100 * s.wins / s.runs)}%) · ${Math.round(100 * s.places / s.runs)}% placés${note}</td></tr>`;
+  };
+  const eng = [];
+  if (c.meeting_horses != null) eng.push(`${pl(c.meeting_horses, "cheval", "chevaux")} dans la réunion`);
+  if (c.today_horses != null) eng.push(`${pl(c.today_horses, "engagé", "engagés")} aujourd'hui`);
+  if (c.today_runs != null && c.today_runs !== c.today_horses) eng.push(`${pl(c.today_runs, "course", "courses")} aujourd'hui`);
+  const where = (c.today_races || []).length > 1 ? `<div class="mut">Courses du jour : ${c.today_races.map(esc).join(", ")}</div>` : "";
+  return `<div><b>${name}</b></div>
+    <table class="kv">${st(c.stats && c.stats.d365, "12 mois", 365)}${st(c.stats && c.stats.d75, "75 jours", 75)}</table>
+    <div class="eng">${eng.map(e => `<span class="badge b-eng">${e}</span>`).join(" ")}</div>${where}`;
+}
+
+function oppLine(o, kind) {
+  const word = kind === "beat" ? "Devant" : "Derrière";
+  let edge = "";
+  if (o.edge != null && isFinite(o.edge)) {
+    const u = o.unit === "s" ? " s" : " L";
+    edge = `<span class="${o.edge >= 0 ? "ok" : "ko"}"> · écart recalculé pour aujourd'hui ${o.edge >= 0 ? "+" : "−"}${nf1(Math.abs(o.edge))}${u}</span>`;
+  }
+  return `<div class="ln ${kind}"><b>${word} ${esc(o.name || "?")}</b> <span class="mut">(n°${o.num})</span>
+    <div class="mut">le ${dfr(o.date)} · ${esc(o.hippodrome || "?")}${o.dist ? " · " + dist(o.dist) : ""} · ${ordn(o.place)} contre ${ordn(o.opp_place)}${edge}</div></div>`;
+}
+function chainLine(c, mine) {
+  const A = mine === "x" ? `<b>${esc(c.a_name || "?")}</b> <span class="mut">(n°${c.a})</span>` : "<b>ce cheval</b>";
+  const X = mine === "x" ? "<b>ce cheval</b>" : `<b>${esc(c.x_name || "?")}</b> <span class="mut">(n°${c.x})</span>`;
+  const via = `<b>${esc(c.via || "?")}</b>${c.via_num ? ` <span class="mut">(n°${c.via_num})</span>` : ""}`;
+  return `<div class="ln chain">${A} <span class="gt">›</span> ${via} <span class="gt">›</span> ${X}
+    <div class="mut">${mine === "x" ? esc(c.a_name || "?") : "ce cheval"} devant ${esc(c.via || "?")} le ${dfr(c.d1)} (${esc(c.h1 || "?")}${c.dist1 ? ", " + dist(c.dist1) : ""})
+    · ${esc(c.via || "?")} devant ${mine === "x" ? "ce cheval" : esc(c.x_name || "?")} le ${dfr(c.d2)} (${esc(c.h2 || "?")}${c.dist2 ? ", " + dist(c.dist2) : ""})</div></div>`;
+}
+
+// ------------------------------------------------------------------ vue course
 async function detail(id) {
   const app = $("#app");
   app.innerHTML = "Chargement…";
-  const r = await j(`data/races/${id}.json`);
-  if (!r) { app.innerHTML = '<div class="card">Course indisponible hors-ligne.</div>'; return; }
-  const maxp = Math.max(...r.runners.map(x => x.p_win));
+  const r = raceCache[id] || await j(`data/races/${id}.json`);
+  if (!r) { app.innerHTML = '<button class="back" id="back">← Retour</button><div class="card">Course indisponible hors-ligne.</div>'; $("#back").onclick = render; return; }
+  raceCache[id] = r;
+  const runners = r.runners || [];
+  const maxp = Math.max(0.0001, ...runners.map(x => x.p_win || 0));
   app.innerHTML = `<button class="back" id="back">← Retour</button>
     <div class="card"><div class="big">${esc(r.name || id)}</div>
-      <div class="mut">${esc(r.hippodrome)} · ${r.distance} m · ${LABEL[r.discipline]} · ${esc(r.going || "")} ${r.start_mode && r.start_mode !== "NA" ? "· " + r.start_mode.toLowerCase() : ""}</div>
-      <div class="mut">Modèle ${esc(r.model.version)} · mélange GBM ${Math.round(r.model.gbm_alpha * 100)}%</div></div>` +
-    r.runners.map(x => `<div class="card">
-      <div class="row"><span class="num">${x.num}</span><b class="sp">${esc(x.name)}</b>
+      <div class="mut">${esc(r.hippodrome)} · ${dist(r.distance)} · ${LABEL[r.discipline] || ""} · ${esc(r.going || "")} ${r.start_mode && r.start_mode !== "NA" ? "· " + esc(r.start_mode.toLowerCase()) : ""}</div>
+      <div class="mut">Modèle ${esc(r.model && r.model.version)} · mélange GBM ${Math.round(((r.model && r.model.gbm_alpha) || 0) * 100)}%</div>
+      <div class="mut">Touchez un cheval pour voir sa musique, son entraîneur et ses lignes.</div></div>` +
+    runners.map(x => `<div class="card runner" data-num="${x.num}" role="button" tabindex="0">
+      <div class="row"><span class="num">${x.num}</span><b class="sp">${esc(x.name)}</b> ${shoeMini(x, r.discipline)}
         ${x.role ? `<span class="pill ${x.role}">${x.role}</span>` : ""}
-        ${x.finish_pos ? `<span class="${x.finish_pos <= 3 ? "ok" : "mut"}">${x.finish_pos}ᵉ</span>` : ""}</div>
-      <div class="mut">${esc(x.jockey || "")} ${x.odds ? "· cote " + x.odds : ""}</div>
-      <div class="row" style="margin-top:4px"><span>Confiance <b>${x.confidence.toFixed(0)}%</b></span><span class="sp"></span>
-        <span class="mut">Vict. ${pct(x.p_win)} · Top3 ${pct(x.p_top3)}</span></div>
-      <div class="bar"><i style="width:${(100 * x.p_win / maxp).toFixed(0)}%"></i></div>
-      <div class="chips">${x.pros.map(p => `<span>+ ${esc(p)}</span>`).join("")}${x.cons.map(p => `<span class="neg">− ${esc(p)}</span>`).join("")}</div>
+        ${x.finish_pos ? `<span class="${x.finish_pos <= 3 ? "ok" : "mut"}">${x.finish_pos}ᵉ</span>` : ""}<span class="chev">›</span></div>
+      <div class="mut">${esc(x.jockey || "")} ${x.odds ? "· cote " + cote(x.odds) : ""}</div>
+      <div class="row" style="margin-top:4px"><span>Confiance <b>${(x.confidence || 0).toFixed(0)}%</b></span><span class="sp"></span>
+        <span class="mut">Vict. ${pct(x.p_win || 0)} · Top3 ${pct(x.p_top3 || 0)}</span></div>
+      <div class="bar"><i style="width:${(100 * (x.p_win || 0) / maxp).toFixed(0)}%"></i></div>
+      <div class="chips">${(x.pros || []).map(p => `<span>+ ${esc(p)}</span>`).join("")}${(x.cons || []).map(p => `<span class="neg">− ${esc(p)}</span>`).join("")}</div>
       ${x.post_mortem ? `<div class="mut">Analyse post-course : ${esc(x.post_mortem)}</div>` : ""}
-    </div>`).join("") +
-    (r.lines.length ? `<div class="card"><details><summary>Lignes & confrontations directes (${r.lines.length})</summary>
-      ${r.lines.map(l => `<p class="mut">${esc(l.text)}</p>`).join("")}</details></div>` : "");
+    </div>`).join("");
   $("#back").onclick = render;
+  app.querySelectorAll(".runner").forEach(el => {
+    const open = () => horse(id, Number(el.dataset.num));
+    el.onclick = open; el.onkeydown = e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); open(); } };
+  });
+  window.scrollTo(0, 0);
+}
+
+// ------------------------------------------------------------------ vue cheval
+function horse(id, num) {
+  const r = raceCache[id], app = $("#app");
+  const x = r && (r.runners || []).find(h => h.num === num);
+  if (!x) { detail(id); return; }
+  const L = (r.lines_by_horse || {})[String(num)];
+  const disc = r.discipline;
+  const facts = [];
+  if (x.age) facts.push(`${x.age} ans${x.sex ? " · " + esc(String(x.sex).toLowerCase()) : ""}`);
+  if (x.nb_races != null) facts.push(`${x.nb_races} courses${x.nb_wins != null ? ", " + x.nb_wins + " victoires" : ""}`);
+  if (x.weight) facts.push(`${nf1(x.weight)} kg`);
+  if (x.handicap_value) facts.push(`valeur ${nf1(x.handicap_value)}`);
+  if (x.draw && !TROT.includes(disc)) facts.push(`corde ${x.draw}`);
+  if (x.extra_dist) facts.push(`recul ${x.extra_dist} m`);
+
+  let direct = '<div class="card mut">Lignes indisponibles pour cette course.</div>', indirect = direct;
+  if (L) {
+    const beat = L.beat || [], lost = L.lost || [];
+    direct = `<div class="card"><div class="lh ok">✅ Battus <span class="mut">— bat ${pl(L.beat_count || 0, "partant", "partants")}${L.field ? " sur " + L.field : ""}</span></div>
+      ${beat.length ? beat.map(o => oppLine(o, "beat")).join("") : '<div class="mut">Aucun des autres partants n\'a été battu en confrontation directe.</div>'}</div>
+      <div class="card"><div class="lh ko">❌ Battu par <span class="mut">— ${pl(L.lost_count || 0, "partant", "partants")}</span></div>
+      ${lost.length ? lost.map(o => oppLine(o, "lost")).join("") : '<div class="mut">Jamais battu par un des autres partants en confrontation directe.</div>'}</div>`;
+    const up = L.indirect_up || [], down = L.indirect_down || [];
+    indirect = `<div class="card"><div class="lh ko">⬆ Meilleurs que lui, indirectement <span class="mut">— A › B › ce cheval</span></div>
+      ${up.length ? up.map(c => chainLine(c, "x")).join("") : '<div class="mut">Aucune chaîne indirecte trouvée.</div>'}</div>
+      <div class="card"><div class="lh ok">⬇ Moins bons que lui, indirectement <span class="mut">— ce cheval › B › X</span></div>
+      ${down.length ? down.map(c => chainLine(c, "a")).join("") : '<div class="mut">Aucune chaîne indirecte trouvée.</div>'}</div>`;
+  }
+  const maxp = Math.max(0.0001, ...(r.runners || []).map(h => h.p_win || 0));
+  app.innerHTML = `<button class="back" id="back">← ${esc(r.name || "Course")}</button>
+    <div class="card"><div class="row"><span class="num">${x.num}</span><b class="big sp">${esc(x.name)}</b>
+      ${x.role ? `<span class="pill ${x.role}">${x.role}</span>` : ""}${x.finish_pos ? `<span class="${x.finish_pos <= 3 ? "ok" : "mut"}">${x.finish_pos}ᵉ</span>` : ""}</div>
+      <div class="mut">${esc(x.jockey || "")} ${x.odds ? "· cote " + cote(x.odds) : ""}</div>
+      <div class="row" style="margin-top:6px"><span>Confiance <b>${(x.confidence || 0).toFixed(0)}%</b></span><span class="sp"></span>
+        <span class="mut">Vict. ${pct(x.p_win || 0)} · Top3 ${pct(x.p_top3 || 0)}</span></div>
+      <div class="bar"><i style="width:${(100 * (x.p_win || 0) / maxp).toFixed(0)}%"></i></div>
+      <div class="chips">${(x.pros || []).map(p => `<span>+ ${esc(p)}</span>`).join("")}${(x.cons || []).map(p => `<span class="neg">− ${esc(p)}</span>`).join("")}</div>
+      ${x.post_mortem ? `<div class="mut">Analyse post-course : ${esc(x.post_mortem)}</div>` : ""}</div>
+    <h2>Musique</h2><div class="card">${musicHtml(x)}<div class="mut" style="margin-top:6px">${facts.join(" · ")}</div></div>
+    <h2>Équipement</h2><div class="card">${equipBadges(x, disc) || '<span class="mut">Aucun équipement particulier renseigné.</span>'}</div>
+    <h2>Entraîneur & engagements</h2><div class="card">${trainerHtml(x)}</div>
+    <h2>Lignes directes</h2>${direct}
+    <h2>Lignes indirectes</h2>${indirect}`;
+  $("#back").onclick = () => detail(id);
   window.scrollTo(0, 0);
 }
 

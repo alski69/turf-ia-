@@ -123,5 +123,5 @@ def analyse_race(conn, race_id, store=True, use_gbm=True, mask_odds=False):
                 "heur_score": d["heur"], "gbm_p": d["gbm_p"], "z_json": json.dumps(d["z"]),
                 "reasons_json": json.dumps({"pros": d["pros"], "cons": d["cons"]}), "created_at": now})
         conn.commit()
-    return {"race": race, "runners": out, "lines": lines["direct"][:40], "model": {"version": version, "gbm_alpha": alpha,
+    return {"race": race, "runners": out, "lines": lines["direct"][:40], "line_data": lines, "model": {"version": version, "gbm_alpha": alpha,
             "temperature": T}}

@@ -24,3 +24,19 @@ button.back{border:0;background:none;color:var(--g);font-weight:700;padding:8px 
 .big{font-size:20px;font-weight:800}table{width:100%;border-collapse:collapse;font-size:14px}td,th{padding:5px 4px;border-bottom:1px solid var(--line);text-align:left}
 details summary{cursor:pointer;font-weight:600;padding:6px 0}
 footer{font-size:11px;color:var(--mut);padding:18px 14px 30px;text-align:center}
+
+/* --- fiche cheval */
+.runner{cursor:pointer}.runner:active{transform:scale(.99)}.chev{color:var(--mut);font-size:20px;margin-left:2px}
+.music{display:flex;flex-wrap:wrap;gap:5px}.mt{min-width:34px;text-align:center;padding:3px 6px;border-radius:7px;font-weight:700;font-size:14px;background:var(--line)}
+.mt.m1{background:var(--ok);color:#fff}.mt.m23{background:#1b8a4b33;color:var(--ok)}.mt.mf{background:var(--ko);color:#fff}.mt.m0{background:var(--line);color:var(--mut)}
+.yr{align-self:center;color:var(--mut);font-size:12px;padding:0 2px}
+.badge{display:inline-flex;align-items:center;gap:5px;border-radius:99px;padding:3px 10px;font-size:13px;background:var(--line);margin:2px 4px 2px 0}
+.badge svg{flex:none}.badge.mini{padding:1px 7px;font-size:12px}
+.shoe-d4{background:#b3392f;color:#fff}.shoe-da{background:#d98a1f;color:#fff}.shoe-dp{background:#7a4fb0;color:#fff}.shoe-f{background:var(--line);color:var(--ink)}
+.b-eye{background:#2b6cb033}.b-new{background:var(--acc);color:#111}.b-eng{background:#0f3d2e22}
+@media(prefers-color-scheme:dark){.b-eng{background:#ffffff18}}
+table.kv td{padding:4px 6px 4px 0;vertical-align:top;border-bottom:1px solid var(--line)}table.kv td:first-child{color:var(--mut);white-space:nowrap}
+.eng{margin-top:6px}
+.lh{font-weight:700;margin-bottom:6px}.ln{padding:7px 0;border-top:1px solid var(--line)}.ln:first-of-type{border-top:0}
+.ln.beat{border-left:3px solid var(--ok);padding-left:8px}.ln.lost{border-left:3px solid var(--ko);padding-left:8px}.ln.chain{border-left:3px solid var(--acc);padding-left:8px}
+.gt{color:var(--acc);font-weight:800;margin:0 2px}

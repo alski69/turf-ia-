@@ -73,7 +73,7 @@ def simulate(conn, disc="PLAT", days=60, races_per_day=8, field=10, seed=1, star
                 margin = None if trot else round(max(0.0, (best - perf) * 4.0 + (w - 58) * 0.0), 2)
                 conn.execute("UPDATE runners SET finish_pos=?, finish_code='OK', rk_ms=? WHERE race_id=? AND num=?",
                              (pos, int(rk * 1000) if rk else None, rid, i))
-                conn.execute("INSERT OR IGNORE INTO hist_results VALUES(?,?,?,?,?,?,?)",
+                conn.execute("INSERT OR IGNORE INTO hist_results(hist_id,horse_key,place,code,weight,rk,margin) VALUES(?,?,?,?,?,?,?)",
                              (hid, config.horse_key(h["name"]), pos, "OK", w, rk, margin))
                 h["hist"].append({"place": pos})
             conn.commit()

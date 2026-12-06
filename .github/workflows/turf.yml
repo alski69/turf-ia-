@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: "evening (pronostics de demain) | morning | repair (répare dates + réapprend) | replay (rattrapage d'apprentissage) | daily | nightly | backfill"
+        description: "evening (pronostics de demain) | morning | fixhist (nettoie l'historique) | repair (répare + réapprend) | replay (rattrapage d'apprentissage) | daily | nightly | backfill"
         default: "evening"
 permissions: {contents: write, pages: write, id-token: write}
 concurrency: {group: turf, cancel-in-progress: false}

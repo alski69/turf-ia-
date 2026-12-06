@@ -85,7 +85,7 @@ def compute_lines(conn, race: dict, runners: list[dict]) -> dict:
     today["_dist"] = race.get("distance")
     keys = [r["horse_key"] for r in runners]
     empty = {"ratings": {r["num"]: {"rating": 0.0, "evidence": 0.0} for r in runners},
-             "direct": [], "h2h": {r["num"]: 0.0 for r in runners}}
+             "direct": [], "h2h": {r["num"]: 0.0 for r in runners}, "pairs": [], "chains": []}
     if len(keys) < 2:
         return empty
     races, results = _load_network(conn, keys, disc, race["date"])
@@ -128,7 +128,7 @@ def compute_lines(conn, race: dict, runners: list[dict]) -> dict:
                 ratings[rr["num"]] = {"rating": float(r[idx[k]]), "evidence": float(evidence[k])}
 
     # ---------- 1. confrontations directes ----------
-    direct, h2h_sum, h2h_n = [], defaultdict(float), defaultdict(float)
+    direct, pairs, h2h_sum, h2h_n = [], [], defaultdict(float), defaultdict(float)
     D = race.get("distance") or 0
     for hid, rows in results.items():
         hr = races[hid]
@@ -138,6 +138,15 @@ def compute_lines(conn, race: dict, runners: list[dict]) -> dict:
             for j in range(i + 1, len(ks)):
                 a, b = by[ks[i]], by[ks[j]]
                 edge = _pair_edge(a, b, hr, today, trot, D)
+                ahead = _ahead(a, b, trot)                    # qui a réellement fini devant (course passée)
+                if ahead is not None:
+                    w, l = (a, b) if ahead else (b, a)
+                    e_w = None if edge is None else (edge if ahead else -edge)   # avantage RECALCULÉ d'aujourd'hui pour w
+                    pairs.append({"a": today[w["horse_key"]]["num"], "b": today[l["horse_key"]]["num"],
+                                  "a_name": today[w["horse_key"]]["name"], "b_name": today[l["horse_key"]]["name"],
+                                  "date": hr["date"], "hippodrome": hr["hippodrome"], "dist": hr["distance"],
+                                  "place_a": w.get("place"), "place_b": l.get("place"),
+                                  "edge_a": None if e_w is None else round(e_w, 2), "unit": "s" if trot else "L"})
                 if edge is None:
                     continue
                 if edge < 0:
@@ -157,8 +166,77 @@ def compute_lines(conn, race: dict, runners: list[dict]) -> dict:
                              f"{hr['date']} à {hr['hippodrome']} ({hr['distance']} m) ; "
                              f"avantage recalculé pour aujourd'hui : {edge:.2f}{unit}")})
     direct.sort(key=lambda d: (d["date"]), reverse=True)
+    pairs.sort(key=lambda p: p["date"], reverse=True)
     h2h = {r["num"]: (h2h_sum[r["num"]] / h2h_n[r["num"]] if h2h_n[r["num"]] else 0.0) for r in runners}
-    return {"ratings": ratings, "direct": direct, "h2h": h2h}
+    chains = _chains(results, races, today, runners, pairs, trot)
+    missing = sorted({c["via_key"] for c in chains if c["via"] == c["via_key"]})
+    if missing:                                    # nom absent de l'historique : on le retrouve parmi nos partants connus
+        ph = ",".join("?" * len(missing))
+        known = {r["horse_key"]: r["name"] for r in conn.execute(
+            f"SELECT horse_key, MAX(name) name FROM runners WHERE horse_key IN ({ph}) AND name IS NOT NULL GROUP BY horse_key", missing)}
+        for c in chains:
+            c["via"] = known.get(c["via_key"], c["via"])
+    return {"ratings": ratings, "direct": direct, "h2h": h2h, "pairs": pairs, "chains": chains}
+
+
+def _ahead(a, b, trot):
+    """True si a a fini devant b dans cette course passée, False si derrière, None si indéterminable."""
+    pa, pb = a.get("place"), b.get("place")
+    if pa and pb and pa != pb:
+        return pa < pb
+    if pa and not pb:
+        return True
+    if pb and not pa:
+        return False
+    ka, kb = ((a.get("rk"), b.get("rk")) if trot else (a.get("margin"), b.get("margin")))
+    if ka is None or kb is None or ka == kb:
+        return None
+    return ka < kb
+
+
+def _chains(results, races, today, runners, direct_pairs, trot, per_horse=6):
+    """Lignes indirectes A > B > X : A a battu B (course 1), B a battu X (course 2), A et X étant des partants du jour.
+    B peut être un cheval qui ne court pas aujourd'hui. Les paires ayant une confrontation directe sont écartées."""
+    nums = {k: v["num"] for k, v in today.items() if k != "_dist"}
+    beat, lost = defaultdict(list), defaultdict(dict)       # beat[w] = [(l, hid)] ; lost[l][w] = (hid)
+    names = {}
+    for hid, rows in results.items():
+        ok = [r for r in rows if r.get("code", "OK") == "OK"]
+        for r in ok:
+            if r.get("name"):
+                names.setdefault(r["horse_key"], r["name"])
+        for i in range(len(ok)):
+            for j in range(i + 1, len(ok)):
+                w = _ahead(ok[i], ok[j], trot)
+                if w is None:
+                    continue
+                win, los = (ok[i], ok[j]) if w else (ok[j], ok[i])
+                beat[win["horse_key"]].append((los["horse_key"], hid))
+                lost[los["horse_key"]].setdefault(win["horse_key"], []).append(hid)
+    direct = {frozenset((p["a"], p["b"])) for p in direct_pairs}
+    out = defaultdict(list)
+    for ka, na in nums.items():
+        for mid, h1 in beat.get(ka, []):
+            if mid in (ka,):
+                continue
+            for kx, nx in nums.items():
+                if kx == ka or frozenset((na, nx)) in direct:
+                    continue
+                for h2 in lost.get(kx, {}).get(mid, []):
+                    if h2 == h1:
+                        continue
+                    r1, r2 = races[h1], races[h2]
+                    out[(na, nx)].append({
+                        "a": na, "x": nx, "via_key": mid, "via_num": nums.get(mid),
+                        "via": names.get(mid) or (today[mid]["name"] if mid in today else mid),
+                        "d1": r1["date"], "h1": r1["hippodrome"], "dist1": r1["distance"],
+                        "d2": r2["date"], "h2": r2["hippodrome"], "dist2": r2["distance"]})
+    chains = []
+    for lst in out.values():                      # au plus 2 chaînes par couple, les plus récentes
+        lst.sort(key=lambda c: min(c["d1"], c["d2"]), reverse=True)
+        chains.extend(lst[:2])
+    chains.sort(key=lambda c: min(c["d1"], c["d2"]), reverse=True)
+    return chains
 
 
 def _pair_edge(a, b, hr, today, trot, D):

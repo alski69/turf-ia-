@@ -46,3 +46,8 @@ def fault_rate(items, n=10, discs=None):
 def win_rate(items, n=10, discs=None):
     sel = [i for i in items if discs is None or i["disc"] in discs][:n]
     return None if not sel else sum(1 for i in sel if i["place"] == 1) / len(sel)
+
+
+def tokens(music):
+    """Musique lisible : '1a2a(24)0aDa' -> ['1a', '2a', '(24)', '0a', 'Da'] (années conservées comme repères)."""
+    return re.findall(r"\(\d+\)|[0-9DATRdatr][amphscAMPHSC]", str(music or ""))

@@ -15,7 +15,7 @@ def target_day():
 
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="turf")
-    ap.add_argument("cmd", choices=["collect", "predict", "results", "train", "export", "daily", "nightly", "evening", "morning", "backfill", "replay", "repair", "demo"])
+    ap.add_argument("cmd", choices=["collect", "predict", "results", "train", "export", "daily", "nightly", "evening", "morning", "backfill", "replay", "repair", "fixhist", "demo"])
     ap.add_argument("--date", default=None)
     ap.add_argument("--days", type=int, default=30)
     ap.add_argument("--no-history", action="store_true")
@@ -53,9 +53,14 @@ def main(argv=None):
             for d in config.DISCIPLINES:
                 print(training.train(conn, d))
         export.export_day(conn, day); export.export_stats(conn)
+    elif a.cmd == "fixhist":                     # nettoyage léger de l'historique (dates décalées, doublons), sans toucher à l'apprentissage
+        from . import maintenance
+        print(maintenance.fix_hist_dates(conn)); print(maintenance.merge_duplicate_hist(conn))
+        pub = a.date or target_day()
+        print({"date": pub, "races_exported": export.export_day(conn, pub, predict=False)}); export.export_stats(conn)
     elif a.cmd == "repair":                      # répare les dates d'historique, remet l'apprentissage à zéro, rejoue proprement
         from . import maintenance, replay
-        print(maintenance.fix_hist_dates(conn)); maintenance.reset_learning(conn)
+        print(maintenance.fix_hist_dates(conn)); print(maintenance.merge_duplicate_hist(conn)); maintenance.reset_learning(conn)
         print(replay.replay(conn))
         for d in config.DISCIPLINES:
             print(training.train(conn, d))

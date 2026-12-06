@@ -120,6 +120,7 @@ def settle_race(conn, race_id):
 def _to_history(conn, race, runners):
     """Verse la course réglée dans l'historique (pour les futures lignes / aptitudes)."""
     hid = f"{race['date']}|{(race['hippodrome'] or '').upper()}|{race['distance']}|{race['name']}"
+    hid = db.find_equivalent_hist(conn, race["date"], race["distance"], race["name"]) or hid
     db.upsert(conn, "hist_races", {"hist_id": hid, "date": race["date"], "hippodrome": (race["hippodrome"] or "").upper(),
               "name": race["name"], "discipline": race["discipline"], "distance": race["distance"],
               "going": race["going"], "track_type": race["track_type"], "field_size": len(runners),
@@ -127,7 +128,8 @@ def _to_history(conn, race, runners):
     for r in runners:
         db.upsert(conn, "hist_results", {"hist_id": hid, "horse_key": r["horse_key"], "place": r["finish_pos"],
                   "code": r.get("finish_code") or "OK", "weight": r.get("weight"),
-                  "rk": (r["rk_ms"] / 1000.0) if r.get("rk_ms") else None, "margin": None}, replace=False)
+                  "rk": (r["rk_ms"] / 1000.0) if r.get("rk_ms") else None, "margin": None,
+                  "name": r.get("name")}, replace=False)
 
 
 def recalibrate_temperature(conn, disc, last=400):

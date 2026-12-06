@@ -1,12 +1,47 @@
 """Export JSON statique consommé par la PWA (hébergée gratuitement sur GitHub Pages)."""
 from __future__ import annotations
 import json, pathlib, datetime as dt
-from . import db, engine, config
+from . import db, engine, config, music
+from .features import trainer_context, race_inputs
 
 
 def _write(path: pathlib.Path, obj):
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(obj, ensure_ascii=False, separators=(",", ":")))
+
+
+def _opp(p, num):
+    """Une confrontation vue du cheval `num` : adversaire, course passée, places, avantage recalculé pour aujourd'hui."""
+    mine = p["a"] == num                                   # a = celui qui a fini devant
+    edge = p.get("edge_a")
+    return {"num": p["b"] if mine else p["a"], "name": p["b_name"] if mine else p["a_name"],
+            "date": p["date"], "hippodrome": p["hippodrome"], "dist": p["dist"],
+            "place": p["place_a"] if mine else p["place_b"], "opp_place": p["place_b"] if mine else p["place_a"],
+            "edge": None if edge is None else (edge if mine else -edge), "unit": p.get("unit")}
+
+
+def _dedupe(items, key, date_keys):
+    """Garde la ligne la plus récente quand deux enregistrements décrivent la même course à ±1 jour."""
+    out = {}
+    for it in sorted(items, key=lambda i: max(i[k] for k in date_keys), reverse=True):
+        out.setdefault(key(it), it)
+    return list(out.values())
+
+
+def horse_lines(num, line_data, names):
+    """Lignes d'UN cheval : directes (battus / battants + décompte) et indirectes (A > B > X). Valeurs vides si pas de données."""
+    pairs, chains = line_data.get("pairs", []), line_data.get("chains", [])
+    k = lambda o: (o["num"], o["dist"], o["place"], o["opp_place"], (o["date"] or "")[:7])
+    beat = _dedupe([_opp(p, num) for p in pairs if p["a"] == num], k, ("date",))
+    lost = _dedupe([_opp(p, num) for p in pairs if p["b"] == num], k, ("date",))
+    chains = _dedupe(chains, lambda c: (c["a"], c["x"], c["via"], c["dist1"], c["dist2"], c["d1"][:7], c["d2"][:7]), ("d1", "d2"))
+    mk = lambda c: {"a": c["a"], "a_name": names.get(c["a"]), "x": c["x"], "x_name": names.get(c["x"]), "via": c["via"],
+                    "via_num": c.get("via_num"), "d1": c["d1"], "h1": c["h1"], "dist1": c["dist1"],
+                    "d2": c["d2"], "h2": c["h2"], "dist2": c["dist2"]}
+    return {"beat": beat[:12], "lost": lost[:12], "beat_count": len({b["num"] for b in beat}),
+            "lost_count": len({b["num"] for b in lost}), "field": max(len(names) - 1, 0),
+            "indirect_up": [mk(c) for c in chains if c["x"] == num][:6],        # A > B > ce cheval
+            "indirect_down": [mk(c) for c in chains if c["a"] == num][:6]}      # ce cheval > B > X
 
 
 def export_day(conn, date_iso, out=None, predict=True):
@@ -26,13 +61,27 @@ def export_day(conn, date_iso, out=None, predict=True):
         race = res["race"]
         actual = {x["num"]: x["finish_pos"] for x in db.rows(conn, "SELECT num, finish_pos FROM runners WHERE race_id=?", (rid,))}
         pm = {x["num"]: x["tags"] for x in db.rows(conn, "SELECT num, tags FROM post_mortem WHERE race_id=?", (rid,))}
+        _, rrows = race_inputs(conn, rid)
+        info = {x["num"]: x for x in rrows}
+        trainers = trainer_context(conn, race, rrows)
+        names = {x["num"]: x["name"] for x in rrows}
+        line_data = res.get("line_data") or {}
         for d in res["runners"]:
             d["finish_pos"] = actual.get(d["num"]); d["post_mortem"] = pm.get(d["num"])
             d.pop("z", None)
+            x = info.get(d["num"], {})
+            d.update({"music": x.get("music") or "", "music_tokens": music.tokens(x.get("music")),
+                      "shoes": x.get("shoes"), "blinkers": bool(x.get("blinkers")), "unraced": bool(x.get("unraced")),
+                      "age": x.get("age"), "sex": x.get("sex"), "nb_races": x.get("nb_races"), "nb_wins": x.get("nb_wins"),
+                      "weight": x.get("weight"), "draw": x.get("draw"), "extra_dist": x.get("extra_dist") or 0,
+                      "handicap_value": x.get("handicap_value"), "trainer": x.get("trainer"),
+                      "trainer_ctx": trainers.get(d["num"])})
         meta = {k: race[k] for k in ("race_id", "date", "reunion", "course", "hippodrome", "name", "discipline", "distance",
                                     "track_type", "going", "corde", "start_mode", "prize", "start_ts", "status")}
         meta["weather"] = json.loads(race["weather_json"]) if race.get("weather_json") else None
-        _write(out / "races" / f"{rid}.json", {**meta, "runners": res["runners"], "lines": res["lines"], "model": res["model"]})
+        lines_by_horse = {str(n): horse_lines(n, line_data, names) for n in names}      # détail ; absent de la vue liste
+        _write(out / "races" / f"{rid}.json", {**meta, "runners": res["runners"], "lines_by_horse": lines_by_horse,
+                                                "model": res["model"]})
         top = res["runners"][:3]
         summary.append({**meta, "n": n, "picks": [{"num": t["num"], "name": t["name"], "role": t["role"],
                          "confidence": round(t["confidence"], 1)} for t in top],

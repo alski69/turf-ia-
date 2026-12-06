@@ -191,7 +191,7 @@ def parse_perf(js, fallback_disc):
             res = []
             for p in parts:
                 pl = (p.get("place") or {}).get("place")
-                res.append({"hist_id": hid, "horse_key": horse_key(p.get("nomCheval")), "place": pl,
+                res.append({"hist_id": hid, "horse_key": horse_key(p.get("nomCheval")), "name": p.get("nomCheval"), "place": pl,
                             "code": "OK" if pl else _incident_code((p.get("place") or {}).get("statusArrivee") or "DQ"),
                             "weight": _kg(p.get("poidsJockey")), "rk": _rk_seconds(p.get("reductionKilometrique")),
                             "margin": margins.get(id(p))})
@@ -230,9 +230,18 @@ def collect_day(conn, date_iso, history=True):
                          (sum(1 for x in runners if x["status"] == "PARTANT"), r["race_id"]))
             if history and runners:
                 for hr, res in parse_perf(get_json(f"{path}/performances-detaillees/pretty"), r["discipline"]):
+                    eq = db.find_equivalent_hist(conn, hr["date"], hr["distance"], hr["name"])
+                    if eq and eq != hr["hist_id"]:           # déjà connue sous un autre libellé d'hippodrome : pas de doublon
+                        hr["hist_id"] = eq
+                        for x in res:
+                            x["hist_id"] = eq
                     db.upsert(conn, "hist_races", hr, replace=False)
                     for x in res:
                         db.upsert(conn, "hist_results", x, replace=False)
+                        conn.execute("""UPDATE hist_results SET name=COALESCE(name,?), margin=COALESCE(margin,?), rk=COALESCE(rk,?),
+                                        weight=COALESCE(weight,?), place=COALESCE(place,?) WHERE hist_id=? AND horse_key=?""",
+                                     (x.get("name"), x.get("margin"), x.get("rk"), x.get("weight"), x.get("place"),
+                                      x["hist_id"], x["horse_key"]))
             conn.commit(); n_ok += 1
         except Exception as e:                      # une course en échec ne bloque pas les autres
             log.warning("course %s ignorée: %s", r["race_id"], e)

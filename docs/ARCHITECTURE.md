@@ -51,6 +51,9 @@ Chaque discipline a son **module moteur** (`backend/turf/engines/{plat,attele,mo
 récence (demi-vie 150 j) et taille du lot. Si A > C et C > B, alors r_A > r_B même sans A–B direct (testé).
 Les deux sorties (`line_rating`, `h2h_net`) sont des features ; les confrontations lisibles sont affichées dans l'app.
 
+**Fiche cheval** (clic dans l'app) : musique colorée, badge de déferrage (D4/DA/DP/ferré) et œillères, entraîneur (stats 12 mois / 75 jours sur notre base, chevaux engagés dans la réunion et aujourd'hui), lignes directes séparées (« Devant » / « Derrière » avec date, hippodrome, distance, décompte des partants battus) et lignes indirectes `A › B › cheval`.
+Ces détails sont dans `races/<id>.json` (`lines_by_horse`, `trainer_ctx`…) ; `index.json` (vue liste) reste léger.
+
 ## 4. Moteur prédictif (`engine.py`, `training.py`)
 1. **Heuristique experte** : `score = Σ wₖ·zₖ`, `p = softmax(score/T)`. Poids de départ par discipline, **réajustés par la boucle de rétroaction**.
 2. **Gradient Boosting** (`HistGradientBoostingClassifier`, 1 modèle/discipline, cible = vainqueur, profondeur 3, régularisé) entraîné chaque dimanche sur les courses réglées, **dès 150 courses**.

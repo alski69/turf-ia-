@@ -1,7 +1,7 @@
-const SHELL = "turf-shell-v1", DATA = "turf-data-v1";
+const SHELL = "turf-shell-v2", DATA = "turf-data-v1";
 const FILES = ["./", "index.html", "style.css", "app.js", "icon.svg", "manifest.webmanifest"];
 self.addEventListener("install", e => { e.waitUntil(caches.open(SHELL).then(c => c.addAll(FILES))); self.skipWaiting(); });
-self.addEventListener("activate", e => e.waitUntil(clients.claim()));
+self.addEventListener("activate", e => e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k.startsWith("turf-shell-") && k !== SHELL).map(k => caches.delete(k)))).then(() => clients.claim())));
 self.addEventListener("fetch", e => {
   const u = new URL(e.request.url);
   if (u.origin !== location.origin) return;

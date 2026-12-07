@@ -44,6 +44,32 @@ def horse_lines(num, line_data, names):
             "indirect_down": [mk(c) for c in chains if c["a"] == num][:6]}      # ce cheval > B > X
 
 
+def favorite_lines(ref, line_data, names, pwin):
+    """Position de chaque partant face à la référence `ref` (favori du marché), d'après les confrontations déjà calculées.
+    Statuts : BEAT_DIRECT (a battu la référence en course), BEAT_INDIRECT (X > B > réf.), LOST_DIRECT, LOST_INDIRECT, NONE (« Aucune ligne »).
+    Lecture seule des lignes : n'influence aucun calcul de pronostic."""
+    pairs, chains = line_data.get("pairs", []), line_data.get("chains", [])
+    key = lambda o: (o["dist"], o["place"], o["opp_place"], (o["date"] or "")[:7])
+    ckey = lambda c: (c["via"], c["dist1"], c["dist2"], c["d1"][:7], c["d2"][:7])
+    mk = lambda c: {"a": c["a"], "a_name": names.get(c["a"]), "x": c["x"], "x_name": names.get(c["x"]), "via": c["via"],
+                    "via_num": c.get("via_num"), "d1": c["d1"], "h1": c["h1"], "dist1": c["dist1"],
+                    "d2": c["d2"], "h2": c["h2"], "dist2": c["dist2"]}
+    by = {}
+    for n in names:
+        if n == ref:
+            continue
+        bd = _dedupe([_opp(p, n) for p in pairs if p["a"] == n and p["b"] == ref], key, ("date",))
+        ld = _dedupe([_opp(p, n) for p in pairs if p["a"] == ref and p["b"] == n], key, ("date",))
+        bi = _dedupe([c for c in chains if c["a"] == n and c["x"] == ref], ckey, ("d1", "d2"))
+        li = _dedupe([c for c in chains if c["a"] == ref and c["x"] == n], ckey, ("d1", "d2"))
+        st = "BEAT_DIRECT" if bd else "BEAT_INDIRECT" if bi else "LOST_DIRECT" if ld else "LOST_INDIRECT" if li else "NONE"
+        by[str(n)] = {"status": st, "direct": (bd or ld)[:3], "indirect": [mk(c) for c in (bi or li)[:3]],
+                      "n_direct": len(bd or ld), "n_indirect": len(bi or li)}
+    order = {"BEAT_DIRECT": 0, "BEAT_INDIRECT": 1}
+    top = sorted((int(n) for n, v in by.items() if v["status"] in order), key=lambda n: (order[by[str(n)]["status"]], -(pwin.get(n) or 0)))[:3]
+    return {"by_num": by, "top": top}
+
+
 def export_day(conn, date_iso, out=None, predict=True):
     out = pathlib.Path(out or config.EXPORT_DIR)
     ids = db.rows(conn, "SELECT race_id FROM races WHERE date=? ORDER BY reunion, course", (date_iso,))
@@ -85,6 +111,15 @@ def export_day(conn, date_iso, out=None, predict=True):
             d["odds_trend"] = (None if not (d.get("odds") and ref) else "down" if d["odds"] < ref * 0.9 else "up" if d["odds"] > ref * 1.1 else "flat")
             d["fav_rank"] = favs.get(d["num"])
         fav = next(({"num": n, "name": names.get(n), "odds": o} for o, n in priced[:1]), None)
+        # référence des lignes : favori du marché (cotes PMU) ; à défaut, tête de notre propre pronostic (indiqué comme tel)
+        ref_kind, ref_num = ("market", fav["num"]) if fav else ("model", res["runners"][0]["num"] if res["runners"] else None)
+        fav_lines = None
+        if ref_num is not None:
+            fl = favorite_lines(ref_num, line_data, names, {d["num"]: d["p_win"] for d in res["runners"]})
+            fav_lines = {"ref_num": ref_num, "ref_name": names.get(ref_num), "ref_kind": ref_kind,
+                         "ref_odds": fav["odds"] if fav else None, **fl}
+            for d in res["runners"]:
+                d["vs_fav"] = "REF" if d["num"] == ref_num else (fl["by_num"].get(str(d["num"])) or {}).get("status")
         meta = {k: race[k] for k in ("race_id", "date", "reunion", "course", "hippodrome", "name", "discipline", "distance",
                                     "track_type", "going", "corde", "start_mode", "prize", "start_ts", "status")}
         meta["weather"] = json.loads(race["weather_json"]) if race.get("weather_json") else None
@@ -92,6 +127,7 @@ def export_day(conn, date_iso, out=None, predict=True):
         meta["favorite"] = fav
         meta["odds_count"] = len(priced)
         _write(out / "races" / f"{rid}.json", {**meta, "runners": res["runners"], "lines_by_horse": lines_by_horse,
+                                                "fav_lines": fav_lines,
                                                 "lines": [],           # compat. anciennes versions de l'app (ne plus l'utiliser)
                                                 "model": res["model"]})
         top = res["runners"][:3]

@@ -218,6 +218,9 @@ function horseImpl(id, num) {
       <div class="card"><div class="lh ok">⬇ Moins bons que lui, indirectement <span class="mut">— ce cheval › B › X</span></div>
       ${down.length ? down.map(c => chainLine(c, "a")).join("") : '<div class="mut">Aucune chaîne indirecte trouvée.</div>'}</div>`;
   }
+  const FL = r.fav_lines;
+  const favCard = !FL ? "" : `<h2>Face ${FL.ref_kind === "model" ? "à notre n°1" : "au favori"} <span class="mut">(${FL.ref_num} ${esc(FL.ref_name || "")})</span></h2>
+    <div class="card">${x.num === FL.ref_num ? "<b>C'est " + (FL.ref_kind === "model" ? "notre n°1" : "le favori du marché") + ".</b>" : vsChip(x, FL) + vsDetail((FL.by_num || {})[String(x.num)], FL)}</div>`;
   const maxp = Math.max(0.0001, ...(r.runners || []).map(h => h.p_win || 0));
   app.innerHTML = `<button class="back" id="back">← ${esc(r.name || "Course")}</button>
     <div class="card"><div class="row"><span class="num">${x.num}</span><b class="big sp">${esc(x.name)}</b>
@@ -228,6 +231,7 @@ function horseImpl(id, num) {
       <div class="bar"><i style="width:${(100 * (x.p_win || 0) / maxp).toFixed(0)}%"></i></div>
       <div class="chips">${(x.pros || []).map(p => `<span>+ ${esc(p)}</span>`).join("")}${(x.cons || []).map(p => `<span class="neg">− ${esc(p)}</span>`).join("")}</div>
       ${x.post_mortem ? `<div class="mut">Analyse post-course : ${esc(x.post_mortem)}</div>` : ""}</div>
+    ${favCard}
     <h2>Musique</h2><div class="card">${musicHtml(x)}<div class="mut" style="margin-top:6px">${facts.join(" · ")}</div></div>
     <h2>Équipement</h2><div class="card">${equipBadges(x, disc) || '<span class="mut">Aucun équipement particulier renseigné.</span>'}</div>
     <h2>Entraîneur & engagements</h2><div class="card">${trainerHtml(x)}</div>
@@ -264,25 +268,56 @@ async function reunions(app) {
     <div class="mut">${pl(g.rs.length, "course", "courses")} · ${[...new Set(g.rs.map(r => LABEL[r.discipline]))].join(", ")} · ${g.rs.reduce((a, r) => a + (r.n || 0), 0)} partants</div></div>`).join("");
   app.querySelectorAll("[data-r]").forEach(el => el.onclick = () => { state.reunion = el.dataset.r; render(); });
 }
+// positions face au favori (lignes directes / indirectes / aucune ligne)
+const refWord = fl => fl && fl.ref_kind === "model" ? "notre n°1" : "le favori";
+function vsChip(x, fl) {
+  const w = refWord(fl);
+  const t = {BEAT_DIRECT: [`✔ a battu ${w}`, "ok"], BEAT_INDIRECT: [`↪ a battu ${w} indirectement`, "ok"], LOST_DIRECT: [`✘ battu par ${w}`, "ko"],
+             LOST_INDIRECT: [`✘ battu par ${w} indirectement`, "ko"], NONE: ["Aucune ligne", "mut"], REF: [fl && fl.ref_kind === "model" ? "réf. : notre n°1" : "⭐ favori", "fav"]}[x.vs_fav];
+  return t ? `<div><span class="vs ${t[1]}">${t[0]}</span></div>` : "";
+}
+function vsDetail(v, fl) {
+  if (!v) return '<div class="mut">Données de lignes indisponibles.</div>';
+  const w = refWord(fl);
+  if (v.status === "NONE") return `<div class="mut"><b>Aucune ligne</b> : ce cheval n'a jamais couru contre ${w}, ni directement, ni via un adversaire commun.</div>`;
+  const dir = v.status === "BEAT_DIRECT" ? "beat" : "lost";
+  return (v.direct || []).map(o => oppLine(o, dir)).join("") + (v.indirect || []).map(c => chainLine(c, v.status === "BEAT_INDIRECT" ? "a" : "x")).join("");
+}
+const SORTS = {num: "N°", rank: "Pronostic", odds: "Cote"};
 async function reunionDetail(app, k) {
   const list = state.index.races.filter(r => String(r.reunion) === String(k));
   app.innerHTML = "Chargement…";
   const full = await Promise.all(list.map(async r => raceCache[r.race_id] || (raceCache[r.race_id] = await j(`data/races/${r.race_id}.json`))));
-  app.innerHTML = `<button class="back" id="back">← Réunions</button><h2>R${esc(k)} · ${esc(list[0]?.hippodrome || "")}</h2>` +
-    (full.some(r => r && (r.runners || []).some(x => x.odds)) ? '<div class="mut" style="margin:4px 2px">Cotes PMU actualisées chaque heure dans la journée · ⭐ = favori du marché · ↘ cote en baisse, ↗ en hausse · N/C = pas encore publiée.</div>'
+  const sm = state.sortMode || "num";
+  const cmp = {num: (a, b) => a.num - b.num, rank: (a, b) => (a.rank || 99) - (b.rank || 99), odds: (a, b) => (a.odds || 9999) - (b.odds || 9999)}[sm];
+  app.innerHTML = `<button class="back" id="back">← Réunions</button><h2>R${esc(k)} · ${esc(list[0]?.hippodrome || "")}</h2>
+    <div class="seg">Trier les partants par : ${Object.entries(SORTS).map(([m, l]) => `<button class="${m === sm ? "on" : ""}" data-sort="${m}">${l}</button>`).join("")}</div>` +
+    (full.some(r => r && (r.runners || []).some(x => x.odds)) ? '<div class="mut" style="margin:4px 2px">Cotes PMU actualisées chaque heure · ⭐ favori du marché · ↘ cote en baisse, ↗ en hausse · N/C = pas encore publiée.</div>'
       : '<div class="card mut">Les cotes du PMU ne sont pas encore publiées pour cette réunion : elles apparaissent ici automatiquement dès leur publication (actualisation chaque heure le jour de la course). N/C = non communiquée.</div>') +
     list.map((m, i) => {
       const r = full[i];
       if (!r) return `<div class="card"><b>C${m.course} ${esc(m.name || "")}</b><div class="mut">Détail indisponible.</div></div>`;
-      const rs = [...(r.runners || [])].sort((a, b) => a.num - b.num);
+      const all = r.runners || [], rs = [...all].sort(cmp), fl = r.fav_lines;
+      const top = [...all].sort((a, b) => (a.rank || 99) - (b.rank || 99)).slice(0, 3);
+      const pick = top.map((x, n) => `<div class="pk"><span class="mut">${n + 1}.</span> <span class="num">${x.num}</span> <b>${esc(x.name)}</b>${x.role ? ` <span class="pill ${x.role}">${x.role}</span>` : ""}
+        <span class="mut">${(x.confidence || 0).toFixed(0)}%</span>${x.odds ? ` <span class="cote">${cote(x.odds)}</span>` : ""}${x.finish_pos ? ` <span class="${x.finish_pos <= 3 ? "ok" : "mut"}">→ ${ordn(x.finish_pos)}</span>` : ""}</div>`).join("");
+      const refLine = !fl ? "" : fl.ref_kind === "market"
+        ? `<div class="mut">⭐ Favori du marché : <span class="num">${fl.ref_num}</span> <b>${esc(fl.ref_name || "")}</b> <span class="cote">${cote(fl.ref_odds)}</span></div>`
+        : `<div class="mut">Cotes pas encore publiées : lignes calculées face à notre n°1, <span class="num">${fl.ref_num}</span> <b>${esc(fl.ref_name || "")}</b>.</div>`;
+      const tops = !fl || !(fl.top || []).length ? "" : `<div class="vsbox"><b>À retenir ${fl.ref_kind === "model" ? "face à notre n°1" : "face au favori"}</b>${fl.top.map(n => {
+        const x = all.find(h => h.num === n), v = (fl.by_num || {})[String(n)];
+        return x && v ? `<div class="pk"><span class="num">${n}</span> <b>${esc(x.name)}</b> ${vsChip(x, fl)}${vsDetail({...v, direct: (v.direct || []).slice(0, 1), indirect: (v.indirect || []).slice(0, 1)}, fl)}</div>` : "";
+      }).join("")}</div>`;
       return `<div class="card"><div class="row"><b>C${r.course}</b><span class="sp">${esc(r.name || "")}</span><span class="mut">${hhmm(r.start_ts)}</span></div>
-        <div class="mut">${dist(r.distance)} · ${LABEL[r.discipline] || ""} · ${esc(r.going || "")} · ${rs.length} partants${r.favorite ? ` · ⭐ favori : n°${r.favorite.num} (${cote(r.favorite.odds)})` : ""}</div>
+        <div class="mut">${dist(r.distance)} · ${LABEL[r.discipline] || ""} · ${esc(r.going || "")} · ${all.length} partants</div>
+        <div class="vsbox"><b>Notre pronostic</b>${pick}</div>${refLine}${tops}
         <table class="partants"><tr><th>N°</th><th>Cheval · jockey · musique</th><th>Cote</th><th>Conf.</th></tr>
         ${rs.map(x => `<tr class="rrow" data-id="${esc(r.race_id)}" data-num="${x.num}"><td><span class="num">${x.num}</span></td>
-          <td><b>${esc(x.name)}</b>${favTag(x)} ${shoeMini(x, r.discipline)}${x.role ? ` <span class="pill ${x.role}">${x.role}</span>` : ""}<div class="mut">${esc(x.jockey || "")}</div><div class="mut mus">${esc(x.music || "")}</div></td>
-          <td class="cote">${coteTd(x)}</td><td>${(x.confidence || 0).toFixed(0)}%</td></tr>`).join("")}</table></div>`;
+          <td><b>${esc(x.name)}</b>${favTag(x)} ${shoeMini(x, r.discipline)}${x.role ? ` <span class="pill ${x.role}">${x.role}</span>` : ""}<div class="mut">${esc(x.jockey || "")}</div>${vsChip(x, fl)}<div class="mut mus">${esc(x.music || "")}</div></td>
+          <td class="cote">${coteTd(x)}</td><td>${(x.confidence || 0).toFixed(0)}%<div class="mut">${x.rank ? x.rank + "ᵉ" : ""}</div></td></tr>`).join("")}</table></div>`;
     }).join("");
   $("#back").onclick = () => { state.reunion = null; render(); };
+  app.querySelectorAll("[data-sort]").forEach(el => el.onclick = () => { state.sortMode = el.dataset.sort; render(); });
   app.querySelectorAll("tr.rrow").forEach(el => el.onclick = () => horse(el.dataset.id, Number(el.dataset.num)));
   window.scrollTo(0, 0);
 }

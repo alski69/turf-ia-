@@ -51,3 +51,8 @@ table.partants tr.runner{cursor:pointer}
 #tabs{overflow-x:auto;white-space:nowrap}
 .fav{background:#fff3cd;color:#7a5b00;border-radius:6px;padding:0 5px;font-size:.78em;font-weight:700;white-space:nowrap}
 table.partants tr.rrow{cursor:pointer}table.partants td.cote{white-space:nowrap;background:none;color:inherit;font-size:1em}.mut.mus{font-size:.8em;word-break:break-all}
+.vs{display:inline-block;border-radius:6px;padding:1px 6px;font-size:.78em;font-weight:700;margin-top:2px}
+.vs.ok{background:#1f7a4d22;color:var(--ok)}.vs.ko{background:#b3392f22;color:var(--ko)}.vs.mut{background:#0001;color:#667}.vs.fav{background:#fff3cd;color:#7a5b00}
+.vsbox{margin:8px 0;padding:8px;background:#0000000a;border-radius:8px}.vsbox .pk{margin-top:4px}
+.seg{display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin:6px 2px;font-size:.85em;color:#667}
+.seg button{border:1px solid #0002;background:#fff;border-radius:14px;padding:3px 10px;font:inherit}.seg button.on{background:var(--ok,#1f7a4d);color:#fff;border-color:transparent}

@@ -3,7 +3,7 @@ const $ = s => document.querySelector(s);
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const pct = x => (100 * x).toFixed(x < 0.1 ? 1 : 0) + "%";
 const LABEL = {PLAT:"Plat", ATTELE:"Trot attelé", MONTE:"Trot monté", OBSTACLE:"Obstacle"};
-let state = {tab: "PLAT", index: null, stats: null, learning: null};
+let state = {tab: "REUNIONS", index: null, stats: null, learning: null};
 
 async function j(path) {
   const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), 15000);      // jamais d'attente infinie
@@ -31,13 +31,20 @@ window.addEventListener("error", e => { if ($("#app") && /^Chargement/.test($("#
 window.addEventListener("unhandledrejection", e => { if ($("#app") && /^Chargement/.test($("#app").textContent.trim())) showError(e.reason); });
 function hhmm(ts) { return ts ? new Date(ts).toLocaleTimeString("fr-FR", {hour: "2-digit", minute: "2-digit"}) : ""; }
 
-const dayLabel = d => new Date(d + "T12:00:00").toLocaleDateString("fr-FR", {weekday: "short", day: "numeric", month: "short"});
+const parisToday = () => new Date().toLocaleDateString("en-CA", {timeZone: "Europe/Paris"});
+const addDays = (iso, n) => { const d = new Date(iso + "T12:00:00Z"); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
+const dayShort = d => new Date(d + "T12:00:00").toLocaleDateString("fr-FR", {weekday: "short", day: "numeric", month: "short"});
+const dayRel = d => { const t = parisToday(); return d === t ? "Aujourd'hui" : d === addDays(t, 1) ? "Demain" : d === addDays(t, -1) ? "Hier" : ""; };
+const dayLabel = d => (dayRel(d) ? dayRel(d) + " · " : "") + dayShort(d);
 async function loadDay(day) {
   const ix = (day && await j(`data/index-${day}.json`)) || await j("data/index.json");
   state.index = ix; state.day = ix ? ix.date : null;
-  $("#date").textContent = ix ? "Pronostics du " + new Date(ix.date + "T12:00:00").toLocaleDateString("fr-FR", {weekday: "long", day: "numeric", month: "long"}) : "";
+  const longD = ix ? new Date(ix.date + "T12:00:00").toLocaleDateString("fr-FR", {weekday: "long", day: "numeric", month: "long"}) : "";
+  $("#date").textContent = !ix ? "" : ix.date > parisToday() ? "Pronostics de demain · " + longD : ix.date === parisToday() ? "Pronostics du jour · " + longD : "Courses du " + longD;
   const ds = (state.days && state.days.days) || [];
-  $("#days").innerHTML = ds.length > 1 ? "Jour : " + ds.slice().reverse().map(d => `<button class="${d === state.day ? "on" : ""}" data-day="${d}">${dayLabel(d)}</button>`).join("") : "";
+  const hasTomorrow = ds.some(d => d > parisToday());
+  $("#days").innerHTML = (ds.length > 1 ? "Jour : " + ds.slice().reverse().map(d => `<button class="${d === state.day ? "on" : ""}" data-day="${d}">${dayLabel(d)}</button>`).join("") : "")
+    + (ds.length && !hasTomorrow ? '<span class="mut"> · Pronostics de demain : publiés ce soir à 21h</span>' : "");
   document.querySelectorAll("#days [data-day]").forEach(el => el.onclick = async () => { state.reunion = null; state.memDay = null; await loadDay(el.dataset.day); render(); });
 }
 // l'appli ouverte longtemps ne reste jamais figée sur d'anciennes courses : on vérifie périodiquement qu'une nouvelle publication n'existe pas
@@ -71,22 +78,8 @@ function renderImpl() {
   const app = $("#app");
   if (state.tab === "BILAN") return bilan(app);
   if (state.tab === "MEMOIRE") return memoire(app);
-  if (state.tab === "REUNIONS") return reunions(app);
   if (!state.index) { app.innerHTML = '<div class="card">Aucune donnée pour le moment. Les pronostics sont générés chaque matin.</div>'; return; }
-  const races = state.index.races.filter(r => r.discipline === state.tab);
-  if (!races.length) { app.innerHTML = `<div class="card">Pas de course de ${LABEL[state.tab]} aujourd'hui.</div>`; return; }
-  const by = {};
-  races.forEach(r => (by[`R${r.reunion} · ${r.hippodrome}`] ||= []).push(r));
-  app.innerHTML = Object.entries(by).map(([k, rs]) => `<h2>${esc(k)}</h2>` + rs.map(r => `
-    <div class="card race" data-id="${esc(r.race_id)}">
-      <div class="row"><b>C${r.course}</b><span class="sp">${esc(r.name || "")}</span><span class="mut">${hhmm(r.start_ts)}</span></div>
-      <div class="mut">${r.distance} m · ${esc(r.going || r.track_type || "")} · ${r.n} partants</div>
-      <div style="margin-top:6px">${r.picks.map(p => `<span class="num">${p.num}</span> <b>${esc(p.name)}</b>
-        ${p.role ? `<span class="pill ${p.role}">${p.role}</span>` : ""} <span class="mut">${p.confidence}%</span>${p.odds ? ` <span class="cote">${cote(p.odds)}</span>` : ""}`).join("<br>")}</div>
-      ${r.favorite ? `<div class="mut" style="margin-top:4px">⭐ Favori du marché : <span class="num">${r.favorite.num}</span> ${esc(r.favorite.name || "")} <span class="cote">${cote(r.favorite.odds)}</span></div>` : ""}
-      ${r.winner ? `<div class="mut" style="margin-top:4px">Arrivée : n°${r.winner} gagnant ${r.picks[0]?.num === r.winner ? '<span class="ok">✔ trouvé</span>' : ""}</div>` : ""}
-    </div>`).join("")).join("");
-  app.querySelectorAll(".race").forEach(el => el.onclick = () => detail(el.dataset.id));
+  return reunions(app);
 }
 
 // ------------------------------------------------------------------ helpers d'affichage (tolérants aux champs absents)

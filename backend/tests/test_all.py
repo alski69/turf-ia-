@@ -344,3 +344,22 @@ def test_export_dedupes_display_lines():
     ld = {"pairs": [p("2026-11-10"), p("2026-11-11")], "chains": []}
     out = export.horse_lines(1, ld, {1: "A", 2: "B"})
     assert len(out["beat"]) == 1 and out["beat"][0]["date"] == "2026-11-11"
+
+
+def test_memory_and_favorite_lines_with_real_predictions(conn, tmp_path):
+    """Régression : la Mémoire plantait dès qu'un vrai pronostic (avant départ) existait ; la vue course doit porter fav_lines/vs_fav."""
+    from turf import export
+    synthetic.simulate(conn, "ATTELE", days=12, races_per_day=3, predict_from=2, start="2026-11-01")
+    rid = conn.execute("SELECT race_id FROM races WHERE status='SETTLED' AND race_id IN (SELECT race_id FROM predictions) LIMIT 1").fetchone()[0]
+    conn.execute("UPDATE races SET start_ts=? WHERE race_id=?", (4102444800000, rid))                # départ lointain
+    conn.execute("UPDATE predictions SET created_at='2026-01-01T00:00:00+00:00' WHERE race_id=?", (rid,))   # pronostic antérieur au départ
+    conn.commit()
+    export.export_stats(conn, out=tmp_path)
+    idx = json.loads((tmp_path / "memory" / "index.json").read_text())
+    assert sum(d["real"] for d in idx["days"]) >= 1 and all(d["races"] == d["real"] for d in idx["days"])   # seuls les vrais pronostics
+    d = conn.execute("SELECT MAX(date) FROM races").fetchone()[0]
+    export.export_day(conn, d, out=tmp_path, predict=False)
+    race = json.loads((tmp_path / "races" / f"{json.loads((tmp_path / 'index.json').read_text())['races'][0]['race_id']}.json").read_text())
+    fl = race["fav_lines"]
+    assert fl["ref_kind"] in ("market", "model") and {"by_num", "top"} <= set(fl)
+    assert {r["vs_fav"] for r in race["runners"]} <= {"REF", "BEAT_DIRECT", "BEAT_INDIRECT", "LOST_DIRECT", "LOST_INDIRECT", "NONE"}

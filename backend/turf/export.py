@@ -210,11 +210,11 @@ def export_memory(conn, out=None, days=90):
             # « réel » = pronostic produit AVANT le départ ; sinon simulation rétroactive (rattrapage d'apprentissage sur le passé)
             try:
                 made = dt.datetime.fromisoformat(pr[0]["created_at"]).timestamp() * 1000
-                real = bool(r["start_ts"]) and made < r["start_ts"]
+                is_real = bool(r["start_ts"]) and made < r["start_ts"]
             except Exception:
-                real = False
+                is_real = False
             r = {k: v for k, v in r.items() if k != "start_ts"}
-            races.append({**r, "real": real, "picks": picks, "arrival": [{"pos": a["finish_pos"], "num": a["num"], "name": a["name"], "odds": a["odds"]} for a in arr],
+            races.append({**r, "real": is_real, "picks": picks, "arrival": [{"pos": a["finish_pos"], "num": a["num"], "name": a["name"], "odds": a["odds"]} for a in arr],
                           "winner_found": bool(win and picks and picks[0]["num"] == win),
                           "winner_in_top3": bool(win and win in [p["num"] for p in picks]),
                           "top3_hits": len({p["num"] for p in picks} & {a["num"] for a in arr[:3]})})

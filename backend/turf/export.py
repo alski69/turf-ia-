@@ -128,11 +128,11 @@ def export_memory(conn, out=None, days=90):
     index = []
     for date in dates:
         races = []
-        for r in db.rows(conn, """SELECT race_id, reunion, course, hippodrome, name, discipline, distance FROM races
+        for r in db.rows(conn, """SELECT race_id, reunion, course, hippodrome, name, discipline, distance, start_ts FROM races
                                   WHERE date=? AND status='SETTLED' ORDER BY reunion, course""", (date,)):
             rid = r["race_id"]
             rn = {x["num"]: x for x in db.rows(conn, "SELECT num, name, odds, finish_pos, status FROM runners WHERE race_id=?", (rid,))}
-            pr = db.rows(conn, "SELECT num, rank, role, confidence, p_win FROM predictions WHERE race_id=? ORDER BY rank", (rid,))
+            pr = db.rows(conn, "SELECT num, rank, role, confidence, p_win, created_at FROM predictions WHERE race_id=? ORDER BY rank", (rid,))
             if not pr:
                 continue
             picks = [{"num": p["num"], "name": (rn.get(p["num"]) or {}).get("name"), "rank": p["rank"], "role": p["role"],
@@ -140,7 +140,14 @@ def export_memory(conn, out=None, days=90):
                       "finish_pos": (rn.get(p["num"]) or {}).get("finish_pos")} for p in pr[:3]]
             arr = sorted((x for x in rn.values() if x["finish_pos"] and x["status"] == "PARTANT"), key=lambda x: x["finish_pos"])[:5]
             win = arr[0]["num"] if arr else None
-            races.append({**r, "picks": picks, "arrival": [{"pos": a["finish_pos"], "num": a["num"], "name": a["name"], "odds": a["odds"]} for a in arr],
+            # « réel » = pronostic produit AVANT le départ ; sinon simulation rétroactive (rattrapage d'apprentissage sur le passé)
+            try:
+                made = dt.datetime.fromisoformat(pr[0]["created_at"]).timestamp() * 1000
+                real = bool(r["start_ts"]) and made < r["start_ts"]
+            except Exception:
+                real = False
+            r = {k: v for k, v in r.items() if k != "start_ts"}
+            races.append({**r, "real": real, "picks": picks, "arrival": [{"pos": a["finish_pos"], "num": a["num"], "name": a["name"], "odds": a["odds"]} for a in arr],
                           "winner_found": bool(win and picks and picks[0]["num"] == win),
                           "winner_in_top3": bool(win and win in [p["num"] for p in picks]),
                           "top3_hits": len({p["num"] for p in picks} & {a["num"] for a in arr[:3]})})
@@ -148,7 +155,10 @@ def export_memory(conn, out=None, days=90):
             continue
         _write(out / "memory" / f"{date}.json", {"date": date, "races": races})
         n = len(races)
-        index.append({"date": date, "races": n, "winner_top1": sum(x["winner_found"] for x in races),
+        nr = sum(x["real"] for x in races)
+        index.append({"date": date, "races": n, "real": nr,
+                      "real_top1": sum(x["winner_found"] for x in races if x["real"]),
+                      "real_top3": sum(x["winner_in_top3"] for x in races if x["real"]), "winner_top1": sum(x["winner_found"] for x in races),
                       "winner_top3": sum(x["winner_in_top3"] for x in races),
                       "top3_hits": sum(x["top3_hits"] for x in races)})
     _write(out / "memory" / "index.json", {"days": index})

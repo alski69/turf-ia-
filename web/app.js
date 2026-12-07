@@ -288,10 +288,15 @@ async function memoire(app) {
   app.innerHTML = "Chargement…";
   const m = state.memory || (state.memory = await j("data/memory/index.json"));
   if (!m || !m.days || !m.days.length) { app.innerHTML = '<div class="card">La mémoire se remplit après les premières arrivées : chaque jour passé y sera conservé (pronostics + arrivées).</div>'; return; }
+  const R = m.days.reduce((a, d) => ({n: a.n + (d.real || 0), w: a.w + (d.real_top1 || 0), t: a.t + (d.real_top3 || 0)}), {n: 0, w: 0, t: 0});
   const T = m.days.reduce((a, d) => ({n: a.n + d.races, w: a.w + d.winner_top1, t: a.t + d.winner_top3}), {n: 0, w: 0, t: 0});
-  app.innerHTML = `<div class="card"><b>Mémoire</b><div class="mut">${m.days.length} jours · ${T.n} courses · gagnant en tête de nos pronostics : <b>${pct(T.w / T.n)}</b> · dans nos 3 premiers : <b>${pct(T.t / T.n)}</b></div></div>` +
-    m.days.map(d => `<div class="card race" data-d="${d.date}" role="button" tabindex="0"><div class="row"><b>${new Date(d.date).toLocaleDateString("fr-FR", {weekday: "long", day: "numeric", month: "long"})}</b><span class="sp"></span><span class="chev">›</span></div>
-      <div class="mut">${d.races} courses · gagnant n°1 : ${d.winner_top1} · gagnant dans le top 3 : ${d.winner_top3} · ${(d.top3_hits / d.races).toFixed(1)} chevaux du top 3 retrouvés / course</div></div>`).join("");
+  app.innerHTML = `<div class="card"><b>Mémoire</b>
+    <div style="margin-top:6px"><b>✅ Vrais pronostics</b> (donnés avant la course) : ${R.n ? `${R.n} courses · gagnant en tête : <b>${pct(R.w / R.n)}</b> · dans le top 3 : <b>${pct(R.t / R.n)}</b>` : "<span class='mut'>aucun réglé pour l'instant — ils s'accumulent chaque jour à partir d'aujourd'hui.</span>"}</div>
+    <div style="margin-top:6px"><b>🔁 Simulations sur le passé</b> : l'appli a rejoué ${T.n - R.n} courses antérieures à sa création, avec les seules infos connues avant chacune, pour apprendre. Ce ne sont pas des pronostics donnés à l'époque.</div></div>` +
+    m.days.map(d => { const real = d.real || 0, all = d.races === real, none = real === 0;
+      return `<div class="card race" data-d="${d.date}" role="button" tabindex="0"><div class="row"><b>${new Date(d.date).toLocaleDateString("fr-FR", {weekday: "long", day: "numeric", month: "long"})}</b>
+      <span class="pill ${none ? "" : "BASE"}">${all ? "réel" : none ? "simulation" : "réel + simulation"}</span><span class="sp"></span><span class="chev">›</span></div>
+      <div class="mut">${d.races} courses · gagnant n°1 : ${d.winner_top1} · gagnant dans le top 3 : ${d.winner_top3} · ${(d.top3_hits / d.races).toFixed(1)} chevaux du top 3 retrouvés / course</div></div>`; }).join("");
   app.querySelectorAll("[data-d]").forEach(el => el.onclick = () => { state.memDay = el.dataset.d; render(); });
 }
 async function memoireDay(app, date) {
@@ -300,7 +305,7 @@ async function memoireDay(app, date) {
   const back = () => { state.memDay = null; render(); };
   if (!d) { app.innerHTML = '<button class="back" id="back">← Mémoire</button><div class="card">Jour indisponible (réseau ?).</div>'; $("#back").onclick = back; return; }
   app.innerHTML = `<button class="back" id="back">← Mémoire</button><h2>${new Date(date).toLocaleDateString("fr-FR", {weekday: "long", day: "numeric", month: "long", year: "numeric"})}</h2>` +
-    d.races.map(r => `<div class="card"><div class="row"><b>R${r.reunion}C${r.course} · ${esc(r.hippodrome)}</b><span class="sp"></span>
+    d.races.map(r => `<div class="card"><div class="row"><b>R${r.reunion}C${r.course} · ${esc(r.hippodrome)}</b> <span class="mut">${r.real ? "réel" : "simulation"}</span><span class="sp"></span>
       <span class="${r.winner_found ? "ok" : r.winner_in_top3 ? "mut" : "ko"}">${r.winner_found ? "✔ gagnant trouvé" : r.winner_in_top3 ? "gagnant dans le top 3" : "✘ gagnant raté"}</span></div>
       <div class="mut">${esc(r.name || "")} · ${LABEL[r.discipline] || ""} · ${dist(r.distance)}</div>
       <div style="margin-top:6px"><b>Notre pronostic</b><br>${r.picks.map(p => `<span class="num">${p.num}</span> ${esc(p.name || "")} ${p.role ? `<span class="pill ${p.role}">${p.role}</span>` : ""}

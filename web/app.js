@@ -62,6 +62,7 @@ function renderImpl() {
       <div class="mut">${r.distance} m · ${esc(r.going || r.track_type || "")} · ${r.n} partants</div>
       <div style="margin-top:6px">${r.picks.map(p => `<span class="num">${p.num}</span> <b>${esc(p.name)}</b>
         ${p.role ? `<span class="pill ${p.role}">${p.role}</span>` : ""} <span class="mut">${p.confidence}%</span>${p.odds ? ` <span class="cote">${cote(p.odds)}</span>` : ""}`).join("<br>")}</div>
+      ${r.favorite ? `<div class="mut" style="margin-top:4px">⭐ Favori du marché : <span class="num">${r.favorite.num}</span> ${esc(r.favorite.name || "")} <span class="cote">${cote(r.favorite.odds)}</span></div>` : ""}
       ${r.winner ? `<div class="mut" style="margin-top:4px">Arrivée : n°${r.winner} gagnant ${r.picks[0]?.num === r.winner ? '<span class="ok">✔ trouvé</span>' : ""}</div>` : ""}
     </div>`).join("")).join("");
   app.querySelectorAll(".race").forEach(el => el.onclick = () => detail(el.dataset.id));
@@ -75,6 +76,9 @@ const ordn = n => n == null ? "non classé" : n === 1 ? "1ᵉʳ" : n + "ᵉ";
 const dfr = iso => { const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso || ""); return m ? `${m[3]}/${m[2]}/${m[1].slice(2)}` : (iso || "?"); };
 const dist = d => d ? Number(d).toLocaleString("fr-FR") + " m" : "";
 const nf1 = v => Number(v).toFixed(1).replace(".", ",");
+const trendIc = t => t === "down" ? ' <span class="ok" title="cote en baisse (soutenue)">↘</span>' : t === "up" ? ' <span class="ko" title="cote en hausse">↗</span>' : "";
+const coteTd = x => x.odds ? `<b>${cote(x.odds)}</b>${trendIc(x.odds_trend)}` : '<span class="mut" title="cote non communiquée pour l\'instant">N/C</span>';
+const favTag = x => x.fav_rank === 1 ? ' <span class="fav" title="favori du marché">⭐ fav.</span>' : x.fav_rank && x.fav_rank <= 3 ? ` <span class="mut">${x.fav_rank}ᵉ fav.</span>` : "";
 const cote = v => (v == null || !isFinite(v)) ? "" : (v >= 100 ? Math.round(v) : nf1(v));
 
 function musicHtml(x) {
@@ -168,7 +172,7 @@ async function detailImpl(id) {
       <div class="row"><span class="num">${x.num}</span><b class="sp">${esc(x.name)}</b> ${shoeMini(x, r.discipline)}
         ${x.role ? `<span class="pill ${x.role}">${x.role}</span>` : ""}
         ${x.finish_pos ? `<span class="${x.finish_pos <= 3 ? "ok" : "mut"}">${x.finish_pos}ᵉ</span>` : ""}<span class="chev">›</span></div>
-      <div class="mut">${esc(x.jockey || "")} ${x.odds ? `<span class="cote">cote ${cote(x.odds)}</span>` : ""}</div>
+      <div class="mut">${esc(x.jockey || "")} ${x.odds ? `<span class="cote">cote ${cote(x.odds)}</span>${trendIc(x.odds_trend)}` : '<span class="mut">cote N/C</span>'}${favTag(x)}</div>
       <div class="row" style="margin-top:4px"><span>Confiance <b>${(x.confidence || 0).toFixed(0)}%</b></span><span class="sp"></span>
         <span class="mut">Vict. ${pct(x.p_win || 0)} · Top3 ${pct(x.p_top3 || 0)}</span></div>
       <div class="bar"><i style="width:${(100 * (x.p_win || 0) / maxp).toFixed(0)}%"></i></div>
@@ -218,7 +222,7 @@ function horseImpl(id, num) {
   app.innerHTML = `<button class="back" id="back">← ${esc(r.name || "Course")}</button>
     <div class="card"><div class="row"><span class="num">${x.num}</span><b class="big sp">${esc(x.name)}</b>
       ${x.role ? `<span class="pill ${x.role}">${x.role}</span>` : ""}${x.finish_pos ? `<span class="${x.finish_pos <= 3 ? "ok" : "mut"}">${x.finish_pos}ᵉ</span>` : ""}</div>
-      <div class="mut">${esc(x.jockey || "")} ${x.odds ? `<span class="cote">cote ${cote(x.odds)}</span>` : ""}</div>
+      <div class="mut">${esc(x.jockey || "")} ${x.odds ? `<span class="cote">cote ${cote(x.odds)}</span>${trendIc(x.odds_trend)}` : '<span class="mut">cote N/C</span>'}${favTag(x)}</div>
       <div class="row" style="margin-top:6px"><span>Confiance <b>${(x.confidence || 0).toFixed(0)}%</b></span><span class="sp"></span>
         <span class="mut">Vict. ${pct(x.p_win || 0)} · Top3 ${pct(x.p_top3 || 0)}</span></div>
       <div class="bar"><i style="width:${(100 * (x.p_win || 0) / maxp).toFixed(0)}%"></i></div>
@@ -265,20 +269,21 @@ async function reunionDetail(app, k) {
   app.innerHTML = "Chargement…";
   const full = await Promise.all(list.map(async r => raceCache[r.race_id] || (raceCache[r.race_id] = await j(`data/races/${r.race_id}.json`))));
   app.innerHTML = `<button class="back" id="back">← Réunions</button><h2>R${esc(k)} · ${esc(list[0]?.hippodrome || "")}</h2>` +
-    (full.some(r => r && (r.runners || []).some(x => x.odds)) ? "" : '<div class="card mut">Les cotes ne sont publiées par le PMU que le jour de la course : elles apparaîtront ici automatiquement (mise à jour le matin).</div>') +
+    (full.some(r => r && (r.runners || []).some(x => x.odds)) ? '<div class="mut" style="margin:4px 2px">Cotes PMU actualisées chaque heure dans la journée · ⭐ = favori du marché · ↘ cote en baisse, ↗ en hausse · N/C = pas encore publiée.</div>'
+      : '<div class="card mut">Les cotes du PMU ne sont pas encore publiées pour cette réunion : elles apparaissent ici automatiquement dès leur publication (actualisation chaque heure le jour de la course). N/C = non communiquée.</div>') +
     list.map((m, i) => {
       const r = full[i];
       if (!r) return `<div class="card"><b>C${m.course} ${esc(m.name || "")}</b><div class="mut">Détail indisponible.</div></div>`;
       const rs = [...(r.runners || [])].sort((a, b) => a.num - b.num);
       return `<div class="card"><div class="row"><b>C${r.course}</b><span class="sp">${esc(r.name || "")}</span><span class="mut">${hhmm(r.start_ts)}</span></div>
-        <div class="mut">${dist(r.distance)} · ${LABEL[r.discipline] || ""} · ${esc(r.going || "")} · ${rs.length} partants</div>
-        <table class="partants"><tr><th>N°</th><th>Cheval</th><th>Jockey / driver</th><th>Cote</th><th>Conf.</th></tr>
-        ${rs.map(x => `<tr class="runner ${x.role || ""}" data-id="${esc(r.race_id)}" data-num="${x.num}"><td><span class="num">${x.num}</span></td>
-          <td><b>${esc(x.name)}</b> ${shoeMini(x, r.discipline)}${x.role ? ` <span class="pill ${x.role}">${x.role}</span>` : ""}<div class="mut">${esc(x.music || "")}</div></td>
-          <td class="mut">${esc(x.jockey || "")}</td><td class="cote">${cote(x.odds) || "–"}</td><td>${(x.confidence || 0).toFixed(0)}%</td></tr>`).join("")}</table></div>`;
+        <div class="mut">${dist(r.distance)} · ${LABEL[r.discipline] || ""} · ${esc(r.going || "")} · ${rs.length} partants${r.favorite ? ` · ⭐ favori : n°${r.favorite.num} (${cote(r.favorite.odds)})` : ""}</div>
+        <table class="partants"><tr><th>N°</th><th>Cheval · jockey · musique</th><th>Cote</th><th>Conf.</th></tr>
+        ${rs.map(x => `<tr class="rrow" data-id="${esc(r.race_id)}" data-num="${x.num}"><td><span class="num">${x.num}</span></td>
+          <td><b>${esc(x.name)}</b>${favTag(x)} ${shoeMini(x, r.discipline)}${x.role ? ` <span class="pill ${x.role}">${x.role}</span>` : ""}<div class="mut">${esc(x.jockey || "")}</div><div class="mut mus">${esc(x.music || "")}</div></td>
+          <td class="cote">${coteTd(x)}</td><td>${(x.confidence || 0).toFixed(0)}%</td></tr>`).join("")}</table></div>`;
     }).join("");
   $("#back").onclick = () => { state.reunion = null; render(); };
-  app.querySelectorAll("tr.runner").forEach(el => el.onclick = () => horse(el.dataset.id, Number(el.dataset.num)));
+  app.querySelectorAll("tr.rrow").forEach(el => el.onclick = () => horse(el.dataset.id, Number(el.dataset.num)));
   window.scrollTo(0, 0);
 }
 

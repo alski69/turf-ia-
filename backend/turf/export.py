@@ -76,10 +76,21 @@ def export_day(conn, date_iso, out=None, predict=True):
                       "weight": x.get("weight"), "draw": x.get("draw"), "extra_dist": x.get("extra_dist") or 0,
                       "handicap_value": x.get("handicap_value"), "trainer": x.get("trainer"),
                       "trainer_ctx": trainers.get(d["num"])})
+        # cotes (PMU) : favori du marché = plus petite cote ; strictement informatif, jamais utilisé pour calculer nos pronostics ici
+        priced = sorted((d["odds"], d["num"]) for d in res["runners"] if d.get("odds"))
+        favs = {n: i + 1 for i, (_, n) in enumerate(priced)}
+        for d in res["runners"]:
+            ref = info.get(d["num"], {}).get("odds_ref")
+            d["odds_ref"] = ref
+            d["odds_trend"] = (None if not (d.get("odds") and ref) else "down" if d["odds"] < ref * 0.9 else "up" if d["odds"] > ref * 1.1 else "flat")
+            d["fav_rank"] = favs.get(d["num"])
+        fav = next(({"num": n, "name": names.get(n), "odds": o} for o, n in priced[:1]), None)
         meta = {k: race[k] for k in ("race_id", "date", "reunion", "course", "hippodrome", "name", "discipline", "distance",
                                     "track_type", "going", "corde", "start_mode", "prize", "start_ts", "status")}
         meta["weather"] = json.loads(race["weather_json"]) if race.get("weather_json") else None
         lines_by_horse = {str(n): horse_lines(n, line_data, names) for n in names}      # détail ; absent de la vue liste
+        meta["favorite"] = fav
+        meta["odds_count"] = len(priced)
         _write(out / "races" / f"{rid}.json", {**meta, "runners": res["runners"], "lines_by_horse": lines_by_horse,
                                                 "lines": [],           # compat. anciennes versions de l'app (ne plus l'utiliser)
                                                 "model": res["model"]})

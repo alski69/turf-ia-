@@ -3,11 +3,12 @@ on:
   schedule:
     - cron: "0 19 * * *"     # 21h Paris en été   (le contrôle d'heure ci-dessous écarte l'autre)
     - cron: "0 20 * * *"     # 21h Paris en hiver
+    - cron: "20 6-16 * * *"  # journée : cotes PMU rafraîchies chaque heure (8h-18h Paris)
     - cron: "30 4 * * *"     # matin : derniers règlements + rafraîchissement du jour
   workflow_dispatch:
     inputs:
       mode:
-        description: "evening (pronostics de demain) | morning | fixhist (nettoie l'historique) | repair (répare + réapprend) | replay (rattrapage d'apprentissage) | daily | nightly | backfill"
+        description: "evening (pronostics de demain) | morning | odds (rafraîchit les cotes) | fixhist (nettoie l'historique) | repair (répare + réapprend) | replay (rattrapage d'apprentissage) | daily | nightly | backfill"
         default: "evening"
 permissions: {contents: write, pages: write, id-token: write}
 concurrency: {group: turf, cancel-in-progress: false}
@@ -20,6 +21,7 @@ jobs:
         run: |
           if [ "${{ github.event_name }}" = workflow_dispatch ]; then MODE="${{ github.event.inputs.mode }}"; RUN=true
           elif [ "${{ github.event.schedule }}" = "30 4 * * *" ]; then MODE=morning; RUN=true
+          elif [ "${{ github.event.schedule }}" = "20 6-16 * * *" ]; then MODE=odds; RUN=true
           elif [ "$(TZ=Europe/Paris date +%H)" = 21 ]; then MODE=evening; RUN=true
           else MODE=none; RUN=false; fi
           echo "run=$RUN" >> "$GITHUB_OUTPUT"; echo "mode=${MODE:-evening}" >> "$GITHUB_OUTPUT"
@@ -48,6 +50,7 @@ jobs:
           MODE="${{ needs.gate.outputs.mode }}"
           python -m turf.cli "$MODE" $( [ "$MODE" = backfill ] && echo "--days 45" )
       - name: Sauvegarder la base (1 seul commit orphelin = pas de croissance de l'historique git)
+        if: needs.gate.outputs.mode != 'odds'      # le rafraîchissement horaire des cotes ne modifie rien de durable
         run: |
           python - <<'PY'
           import sqlite3; c=sqlite3.connect("data/turf.sqlite"); c.execute("PRAGMA wal_checkpoint(TRUNCATE)"); c.close()

@@ -15,7 +15,7 @@ def target_day():
 
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="turf")
-    ap.add_argument("cmd", choices=["collect", "predict", "results", "train", "export", "daily", "nightly", "evening", "morning", "backfill", "replay", "repair", "fixhist", "demo"])
+    ap.add_argument("cmd", choices=["collect", "predict", "results", "train", "export", "daily", "nightly", "evening", "morning", "odds", "backfill", "replay", "repair", "fixhist", "demo"])
     ap.add_argument("--date", default=None)
     ap.add_argument("--days", type=int, default=30)
     ap.add_argument("--no-history", action="store_true")
@@ -85,6 +85,13 @@ def main(argv=None):
                 print(training.train(conn, d))
         print(collect_all(tomorrow))
         print({"date": tomorrow, "races_exported": export.export_day(conn, tomorrow)}); export.export_stats(conn)
+    elif a.cmd == "odds":                        # journée : rafraîchit uniquement les cotes PMU et republie (aucun recalcul stocké)
+        day = target_day()
+        try:
+            print(pmu().collect_day(conn, day, history=False))
+        except Exception as e:                   # PMU momentanément indisponible : on republie l'existant sans erreur
+            print({"odds_refresh": "indisponible", "error": str(e)})
+        print({"date": day, "races_exported": export.export_day(conn, day, predict=False)}); export.export_stats(conn)
     elif a.cmd == "morning":                     # matin : derniers règlements + rafraîchit le jour (non-partants, cotes)
         yest = (dt.date.fromisoformat(day) - dt.timedelta(days=1)).isoformat()
         print(pmu().collect_results(conn, yest)); print(collect_all(day))

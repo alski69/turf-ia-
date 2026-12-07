@@ -49,3 +49,5 @@ table.partants th{text-align:left;font-weight:600;color:#667;font-size:.8em}
 table.partants td,table.partants th{padding:5px 3px;border-top:1px solid #0001;vertical-align:top}
 table.partants tr.runner{cursor:pointer}
 #tabs{overflow-x:auto;white-space:nowrap}
+.fav{background:#fff3cd;color:#7a5b00;border-radius:6px;padding:0 5px;font-size:.78em;font-weight:700;white-space:nowrap}
+table.partants tr.rrow{cursor:pointer}table.partants td.cote{white-space:nowrap;background:none;color:inherit;font-size:1em}.mut.mus{font-size:.8em;word-break:break-all}

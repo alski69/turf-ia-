@@ -235,7 +235,7 @@ function horseImpl(id, num) {
 
 function bilan(app) {
   const s = state.stats;
-  if (!s || !Object.keys(s.per_discipline).length) { app.innerHTML = '<div class="card">Le bilan apparaîtra après les premières arrivées.</div>'; return; }
+  if (!s || !Object.keys(s.per_discipline).length) { app.innerHTML = '<div class="card">Les statistiques de réussite apparaîtront après les premières courses pronostiquées puis terminées (uniquement de vrais pronostics).</div>' + learningCards(); return; }
   app.innerHTML = Object.entries(s.per_discipline).map(([d, m]) => `<div class="card"><b>${LABEL[d]}</b> <span class="mut">(${m.races} courses)</span>
     <table><tr><td>Gagnant n°1 du pronostic</td><td><b>${pct(m.winner_is_top1)}</b></td></tr>
     <tr><td>Gagnant dans nos 3 premiers</td><td><b>${pct(m.winner_in_top3)}</b></td></tr>
@@ -287,16 +287,12 @@ async function memoire(app) {
   if (state.memDay) return memoireDay(app, state.memDay);
   app.innerHTML = "Chargement…";
   const m = state.memory || (state.memory = await j("data/memory/index.json"));
-  if (!m || !m.days || !m.days.length) { app.innerHTML = '<div class="card">La mémoire se remplit après les premières arrivées : chaque jour passé y sera conservé (pronostics + arrivées).</div>'; return; }
-  const R = m.days.reduce((a, d) => ({n: a.n + (d.real || 0), w: a.w + (d.real_top1 || 0), t: a.t + (d.real_top3 || 0)}), {n: 0, w: 0, t: 0});
+  if (!m || !m.days || !m.days.length) { app.innerHTML = '<div class="card">La mémoire est vide pour l\'instant : elle conserve chaque pronostic donné avant la course avec l\'arrivée réelle. Les premiers apparaîtront dès les premières courses terminées (dès ce soir pour les pronostics d\'aujourd\'hui).</div>'; return; }
   const T = m.days.reduce((a, d) => ({n: a.n + d.races, w: a.w + d.winner_top1, t: a.t + d.winner_top3}), {n: 0, w: 0, t: 0});
-  app.innerHTML = `<div class="card"><b>Mémoire</b>
-    <div style="margin-top:6px"><b>✅ Vrais pronostics</b> (donnés avant la course) : ${R.n ? `${R.n} courses · gagnant en tête : <b>${pct(R.w / R.n)}</b> · dans le top 3 : <b>${pct(R.t / R.n)}</b>` : "<span class='mut'>aucun réglé pour l'instant — ils s'accumulent chaque jour à partir d'aujourd'hui.</span>"}</div>
-    <div style="margin-top:6px"><b>🔁 Simulations sur le passé</b> : l'appli a rejoué ${T.n - R.n} courses antérieures à sa création, avec les seules infos connues avant chacune, pour apprendre. Ce ne sont pas des pronostics donnés à l'époque.</div></div>` +
-    m.days.map(d => { const real = d.real || 0, all = d.races === real, none = real === 0;
-      return `<div class="card race" data-d="${d.date}" role="button" tabindex="0"><div class="row"><b>${new Date(d.date).toLocaleDateString("fr-FR", {weekday: "long", day: "numeric", month: "long"})}</b>
-      <span class="pill ${none ? "" : "BASE"}">${all ? "réel" : none ? "simulation" : "réel + simulation"}</span><span class="sp"></span><span class="chev">›</span></div>
-      <div class="mut">${d.races} courses · gagnant n°1 : ${d.winner_top1} · gagnant dans le top 3 : ${d.winner_top3} · ${(d.top3_hits / d.races).toFixed(1)} chevaux du top 3 retrouvés / course</div></div>`; }).join("");
+  app.innerHTML = `<div class="card"><b>Mémoire</b><div class="mut">${m.days.length} jour${m.days.length > 1 ? "s" : ""} · ${T.n} courses · gagnant en tête de nos pronostics : <b>${pct(T.w / T.n)}</b> · dans nos 3 premiers : <b>${pct(T.t / T.n)}</b></div>
+    <div class="mut">Uniquement de vrais pronostics, donnés avant la course.</div></div>` +
+    m.days.map(d => `<div class="card race" data-d="${d.date}" role="button" tabindex="0"><div class="row"><b>${new Date(d.date).toLocaleDateString("fr-FR", {weekday: "long", day: "numeric", month: "long"})}</b><span class="sp"></span><span class="chev">›</span></div>
+      <div class="mut">${d.races} courses · gagnant n°1 : ${d.winner_top1} · gagnant dans le top 3 : ${d.winner_top3} · ${(d.top3_hits / d.races).toFixed(1)} chevaux du top 3 retrouvés / course</div></div>`).join("");
   app.querySelectorAll("[data-d]").forEach(el => el.onclick = () => { state.memDay = el.dataset.d; render(); });
 }
 async function memoireDay(app, date) {
@@ -305,7 +301,7 @@ async function memoireDay(app, date) {
   const back = () => { state.memDay = null; render(); };
   if (!d) { app.innerHTML = '<button class="back" id="back">← Mémoire</button><div class="card">Jour indisponible (réseau ?).</div>'; $("#back").onclick = back; return; }
   app.innerHTML = `<button class="back" id="back">← Mémoire</button><h2>${new Date(date).toLocaleDateString("fr-FR", {weekday: "long", day: "numeric", month: "long", year: "numeric"})}</h2>` +
-    d.races.map(r => `<div class="card"><div class="row"><b>R${r.reunion}C${r.course} · ${esc(r.hippodrome)}</b> <span class="mut">${r.real ? "réel" : "simulation"}</span><span class="sp"></span>
+    d.races.map(r => `<div class="card"><div class="row"><b>R${r.reunion}C${r.course} · ${esc(r.hippodrome)}</b><span class="sp"></span>
       <span class="${r.winner_found ? "ok" : r.winner_in_top3 ? "mut" : "ko"}">${r.winner_found ? "✔ gagnant trouvé" : r.winner_in_top3 ? "gagnant dans le top 3" : "✘ gagnant raté"}</span></div>
       <div class="mut">${esc(r.name || "")} · ${LABEL[r.discipline] || ""} · ${dist(r.distance)}</div>
       <div style="margin-top:6px"><b>Notre pronostic</b><br>${r.picks.map(p => `<span class="num">${p.num}</span> ${esc(p.name || "")} ${p.role ? `<span class="pill ${p.role}">${p.role}</span>` : ""}
@@ -324,11 +320,9 @@ function learningCards() {
   if (!L || !Object.keys(L.disciplines || {}).length) return "";
   const ev = (L.events || []).slice(-3).map(e => `<p class="mut">⚠️ ${esc(e.date)} — ${esc(e.text)}</p>`).join("");
   return `<h2>Auto-apprentissage</h2>` + ev + Object.values(L.disciplines).map(d => `<div class="card">
-    <div class="row"><b>${esc(d.label)}</b><span class="sp"></span><span class="mut">${d.races_scored} courses analysées</span></div>
-    <div class="mut">Erreur récente ${d.logloss_recent ?? "—"} ${d.logloss_previous != null ? "(avant : " + d.logloss_previous + ")" : ""} ${d.trend ? " · " + TREND[d.trend] : ""}</div>
+    <div class="row"><b>${esc(d.label)}</b><span class="sp"></span></div>
     <details><summary>Corrections appliquées (${d.corrections.length})</summary>${d.corrections.map(c => `<p class="mut">${esc(c.text)}</p>`).join("") || '<p class="mut">Aucune correction notable pour l\'instant.</p>'}</details>
     <details><summary>Causes d'erreur</summary>${d.error_causes.map(c => `<p class="mut">${c.n} × ${esc(causeTxt(c.tags))}</p>`).join("")}</details>
-    <details><summary>Erreurs marquantes</summary>${d.notable_errors.map(e => `<p class="mut">${esc(e.date)} ${esc(e.hippodrome)} — <b>${esc(e.name)}</b> : pronostiqué ${e.pred_rank}ᵉ, arrivé ${e.actual_pos ?? "non classé"}ᵉ${e.tags ? " (" + esc(causeTxt(e.tags)) + ")" : ""}</p>`).join("") || '<p class="mut">—</p>'}</details>
   </div>`).join("");
 }
 

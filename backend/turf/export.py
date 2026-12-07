@@ -93,11 +93,25 @@ def export_day(conn, date_iso, out=None, predict=True):
     return len(summary)
 
 
+def real_race_ids(conn):
+    """Courses dont le pronostic a été produit AVANT le départ (les rejeux sur le passé sont exclus de tout affichage de réussite)."""
+    ids = set()
+    for r in db.rows(conn, """SELECT r.race_id, r.start_ts, MIN(p.created_at) c FROM races r JOIN predictions p USING(race_id)
+                              WHERE r.status='SETTLED' GROUP BY r.race_id"""):
+        try:
+            if r["start_ts"] and dt.datetime.fromisoformat(r["c"]).timestamp() * 1000 < r["start_ts"]:
+                ids.add(r["race_id"])
+        except Exception:
+            pass
+    return ids
+
+
 def export_stats(conn, out=None):
     out = pathlib.Path(out or config.EXPORT_DIR)
+    real = real_race_ids(conn)
     per = {}
     for disc in config.DISCIPLINES:
-        m = db.rows(conn, "SELECT * FROM race_metrics WHERE discipline=? ORDER BY date DESC LIMIT 300", (disc,))
+        m = [x for x in db.rows(conn, "SELECT * FROM race_metrics WHERE discipline=? ORDER BY date DESC LIMIT 300", (disc,)) if x["race_id"] in real]
         if not m:
             continue
         n = len(m)
@@ -110,9 +124,12 @@ def export_stats(conn, out=None):
                      "updates": db.get_state(conn, disc, "n_updates", 0),
                      "temperature": db.get_state(conn, disc, "temperature", engine.DEFAULT_T),
                      "gbm_alpha": db.get_state(conn, disc, "gbm_alpha", 0.0)}
-    cal = db.rows(conn, """SELECT CAST(MIN(confidence,79.9)/10 AS INT)*10 AS bin, COUNT(*) n,
-        AVG(CASE WHEN r.finish_pos<=3 THEN 1.0 ELSE 0 END) AS hit FROM predictions p
-        JOIN runners r USING(race_id,num) WHERE r.finish_pos IS NOT NULL GROUP BY bin ORDER BY bin""")
+    bins = {}
+    for x in db.rows(conn, """SELECT p.race_id, p.confidence c, r.finish_pos f FROM predictions p
+                              JOIN runners r USING(race_id,num) WHERE r.finish_pos IS NOT NULL"""):
+        if x["race_id"] in real:
+            b = bins.setdefault(int(min(x["c"] or 0, 79.9) / 10) * 10, [0, 0]); b[0] += 1; b[1] += x["f"] <= 3
+    cal = [{"bin": k, "n": v[0], "hit": v[1] / v[0]} for k, v in sorted(bins.items())]
     tags = db.rows(conn, """SELECT tags, COUNT(*) n FROM post_mortem WHERE tags<>'' GROUP BY tags ORDER BY n DESC LIMIT 12""")
     from . import report
     export_memory(conn, out)
@@ -123,6 +140,7 @@ def export_stats(conn, out=None):
 def export_memory(conn, out=None, days=90):
     """Mémoire : pour chaque jour passé, nos pronostics figés face aux arrivées réelles (fichier par jour, index léger)."""
     out = pathlib.Path(out or config.EXPORT_DIR)
+    real = real_race_ids(conn)
     dates = [d["date"] for d in db.rows(conn, """SELECT DISTINCT r.date FROM races r JOIN predictions p USING(race_id)
              WHERE r.status='SETTLED' ORDER BY r.date DESC LIMIT ?""", (days,))]
     index = []
@@ -131,6 +149,8 @@ def export_memory(conn, out=None, days=90):
         for r in db.rows(conn, """SELECT race_id, reunion, course, hippodrome, name, discipline, distance, start_ts FROM races
                                   WHERE date=? AND status='SETTLED' ORDER BY reunion, course""", (date,)):
             rid = r["race_id"]
+            if rid not in real:                       # les simulations sur le passé ne sont jamais affichées
+                continue
             rn = {x["num"]: x for x in db.rows(conn, "SELECT num, name, odds, finish_pos, status FROM runners WHERE race_id=?", (rid,))}
             pr = db.rows(conn, "SELECT num, rank, role, confidence, p_win, created_at FROM predictions WHERE race_id=? ORDER BY rank", (rid,))
             if not pr:

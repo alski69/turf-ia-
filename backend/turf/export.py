@@ -70,7 +70,7 @@ def favorite_lines(ref, line_data, names, pwin):
     return {"by_num": by, "top": top}
 
 
-def export_day(conn, date_iso, out=None, predict=True):
+def export_day(conn, date_iso, out=None, predict=True, main=True):
     out = pathlib.Path(out or config.EXPORT_DIR)
     ids = db.rows(conn, "SELECT race_id FROM races WHERE date=? ORDER BY reunion, course", (date_iso,))
     summary = []
@@ -135,9 +135,26 @@ def export_day(conn, date_iso, out=None, predict=True):
                          "confidence": round(t["confidence"], 1),
                          "odds": info.get(t["num"], {}).get("odds")} for t in top],
                         "winner": next((d["num"] for d in res["runners"] if d["finish_pos"] == 1), None)})
-    _write(out / "index.json", {"date": date_iso, "generated": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"),
-                                "races": summary})
+    if summary or main:
+        idx = {"date": date_iso, "generated": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"), "races": summary}
+        _write(out / f"index-{date_iso}.json", idx)               # un index par jour : les anciens écrans ne perdent plus leurs courses
+        if main:
+            _write(out / "index.json", idx)                       # jour courant (compat. anciennes versions)
+    days = sorted((f.stem[6:] for f in out.glob("index-*.json")), reverse=True)[:3]
+    if days:
+        _write(out / "days.json", {"latest": days[0], "days": days})
     return len(summary)
+
+
+def publish_day(conn, date_iso, out=None, predict=True):
+    """Publie `date_iso` ET la veille (arrivées, lignes, résultats restent consultables, y compris sur un écran resté ouvert)."""
+    n = export_day(conn, date_iso, out=out, predict=predict)
+    prev = (dt.date.fromisoformat(date_iso) - dt.timedelta(days=1)).isoformat()
+    try:
+        export_day(conn, prev, out=out, predict=False, main=False)
+    except Exception as e:                                        # la veille est un bonus : jamais bloquant
+        print({"prev_day_export": "échec", "error": str(e)})
+    return n
 
 
 def real_race_ids(conn):

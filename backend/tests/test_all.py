@@ -363,3 +363,15 @@ def test_memory_and_favorite_lines_with_real_predictions(conn, tmp_path):
     fl = race["fav_lines"]
     assert fl["ref_kind"] in ("market", "model") and {"by_num", "top"} <= set(fl)
     assert {r["vs_fav"] for r in race["runners"]} <= {"REF", "BEAT_DIRECT", "BEAT_INDIRECT", "LOST_DIRECT", "LOST_INDIRECT", "NONE"}
+
+
+def test_publish_day_keeps_previous_day_available(conn, tmp_path):
+    from turf import export
+    synthetic.simulate(conn, "ATTELE", days=6, races_per_day=2, predict_from=999, start="2026-11-01")
+    d = conn.execute("SELECT MAX(date) FROM races").fetchone()[0]
+    export.publish_day(conn, d, out=tmp_path, predict=False)
+    days = json.loads((tmp_path / "days.json").read_text())
+    assert days["latest"] == d and len(days["days"]) == 2
+    main, prev = (json.loads((tmp_path / f"index-{x}.json").read_text()) for x in days["days"][:2])
+    assert json.loads((tmp_path / "index.json").read_text())["date"] == d
+    assert all((tmp_path / "races" / f"{r['race_id']}.json").exists() for r in main["races"] + prev["races"])

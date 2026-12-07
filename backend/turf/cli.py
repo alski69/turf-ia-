@@ -36,14 +36,14 @@ def main(argv=None):
     if a.cmd == "collect":
         print(collect_all(day, history=not a.no_history))
     elif a.cmd == "predict" or a.cmd == "export":
-        print({"races_exported": export.export_day(conn, a.date or target_day())}); export.export_stats(conn)
+        print({"races_exported": export.publish_day(conn, a.date or target_day())}); export.export_stats(conn)
     elif a.cmd == "results":
         print(pmu().collect_results(conn, day))
     elif a.cmd == "train":
         for d in config.DISCIPLINES:
             print(training.train(conn, d))
     elif a.cmd == "daily":                       # matin : programme -> pronostics -> JSON
-        print(collect_all(day)); print({"races_exported": export.export_day(conn, day)}); export.export_stats(conn)
+        print(collect_all(day)); print({"races_exported": export.publish_day(conn, day)}); export.export_stats(conn)
     elif a.cmd == "nightly":                     # soir : arrivées -> auto-correction -> ré-entraînement
         for d in (day, (dt.date.fromisoformat(day) - dt.timedelta(days=1)).isoformat()):
             print(pmu().collect_results(conn, d))
@@ -52,12 +52,12 @@ def main(argv=None):
         if dt.date.fromisoformat(day).weekday() == 6:   # ré-entraînement GBM le dimanche
             for d in config.DISCIPLINES:
                 print(training.train(conn, d))
-        export.export_day(conn, day); export.export_stats(conn)
+        export.publish_day(conn, day); export.export_stats(conn)
     elif a.cmd == "fixhist":                     # nettoyage léger de l'historique (dates décalées, doublons), sans toucher à l'apprentissage
         from . import maintenance
         print(maintenance.fix_hist_dates(conn)); print(maintenance.merge_duplicate_hist(conn))
         pub = a.date or target_day()
-        print({"date": pub, "races_exported": export.export_day(conn, pub, predict=False)}); export.export_stats(conn)
+        print({"date": pub, "races_exported": export.publish_day(conn, pub, predict=False)}); export.export_stats(conn)
     elif a.cmd == "repair":                      # répare les dates d'historique, remet l'apprentissage à zéro, rejoue proprement
         from . import maintenance, replay
         print(maintenance.fix_hist_dates(conn)); print(maintenance.merge_duplicate_hist(conn)); maintenance.reset_learning(conn)
@@ -65,17 +65,21 @@ def main(argv=None):
         for d in config.DISCIPLINES:
             print(training.train(conn, d))
         pub = a.date or target_day()
-        print({"date": pub, "races_exported": export.export_day(conn, pub)}); export.export_stats(conn)
+        print({"date": pub, "races_exported": export.publish_day(conn, pub)}); export.export_stats(conn)
     elif a.cmd == "replay":                      # rattrapage : l'app « rejoue » et apprend de l'historique déjà couru
         from . import replay
         print(replay.replay(conn, limit=a.limit))
         for d in config.DISCIPLINES:
             print(training.train(conn, d))
         pub = a.date or target_day()
-        print({"date": pub, "races_exported": export.export_day(conn, pub)}); export.export_stats(conn)
+        print({"date": pub, "races_exported": export.publish_day(conn, pub)}); export.export_stats(conn)
     elif a.cmd == "evening":                     # 21h Paris : arrivées du jour -> apprentissage -> pronostics de DEMAIN
-        tomorrow = target_day()                  # jour publié : demain à partir de 21h, sinon aujourd'hui (relance après minuit)
-        day = (dt.date.fromisoformat(tomorrow) - dt.timedelta(days=1)).isoformat()
+        if a.date:                               # date explicite : le lendemain de cette date
+            day = a.date
+            tomorrow = (dt.date.fromisoformat(day) + dt.timedelta(days=1)).isoformat()
+        else:                                    # jour publié : demain à partir de 21h, sinon aujourd'hui (relance après minuit)
+            tomorrow = target_day()
+            day = (dt.date.fromisoformat(tomorrow) - dt.timedelta(days=1)).isoformat()
         for d in (day, (dt.date.fromisoformat(day) - dt.timedelta(days=1)).isoformat()):
             print(pmu().collect_results(conn, d))
         for d in config.DISCIPLINES:
@@ -84,18 +88,18 @@ def main(argv=None):
             for d in config.DISCIPLINES:
                 print(training.train(conn, d))
         print(collect_all(tomorrow))
-        print({"date": tomorrow, "races_exported": export.export_day(conn, tomorrow)}); export.export_stats(conn)
+        print({"date": tomorrow, "races_exported": export.publish_day(conn, tomorrow)}); export.export_stats(conn)
     elif a.cmd == "odds":                        # journée : rafraîchit uniquement les cotes PMU et republie (aucun recalcul stocké)
         day = target_day()
         try:
             print(pmu().collect_day(conn, day, history=False))
         except Exception as e:                   # PMU momentanément indisponible : on republie l'existant sans erreur
             print({"odds_refresh": "indisponible", "error": str(e)})
-        print({"date": day, "races_exported": export.export_day(conn, day, predict=False)}); export.export_stats(conn)
+        print({"date": day, "races_exported": export.publish_day(conn, day, predict=False)}); export.export_stats(conn)
     elif a.cmd == "morning":                     # matin : derniers règlements + rafraîchit le jour (non-partants, cotes)
         yest = (dt.date.fromisoformat(day) - dt.timedelta(days=1)).isoformat()
         print(pmu().collect_results(conn, yest)); print(collect_all(day))
-        print({"date": day, "races_exported": export.export_day(conn, day)}); export.export_stats(conn)
+        print({"date": day, "races_exported": export.publish_day(conn, day)}); export.export_stats(conn)
     elif a.cmd == "backfill":                    # amorçage : N derniers jours (résultats + historiques)
         for i in range(a.days, 0, -1):
             d = (dt.date.fromisoformat(day) - dt.timedelta(days=i)).isoformat()
@@ -105,7 +109,7 @@ def main(argv=None):
         for i, disc in enumerate(config.DISCIPLINES, 1):
             synthetic.simulate(conn, disc, days=40, races_per_day=3, predict_from=30, start="2025-03-01", reunion=i)
         d = conn.execute("SELECT MAX(date) FROM races").fetchone()[0]
-        print({"demo_date": d, "races": export.export_day(conn, d, predict=False)}); export.export_stats(conn)
+        print({"demo_date": d, "races": export.publish_day(conn, d, predict=False)}); export.export_stats(conn)
 
 
 if __name__ == "__main__":

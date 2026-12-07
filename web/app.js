@@ -31,16 +31,37 @@ window.addEventListener("error", e => { if ($("#app") && /^Chargement/.test($("#
 window.addEventListener("unhandledrejection", e => { if ($("#app") && /^Chargement/.test($("#app").textContent.trim())) showError(e.reason); });
 function hhmm(ts) { return ts ? new Date(ts).toLocaleTimeString("fr-FR", {hour: "2-digit", minute: "2-digit"}) : ""; }
 
+const dayLabel = d => new Date(d + "T12:00:00").toLocaleDateString("fr-FR", {weekday: "short", day: "numeric", month: "short"});
+async function loadDay(day) {
+  const ix = (day && await j(`data/index-${day}.json`)) || await j("data/index.json");
+  state.index = ix; state.day = ix ? ix.date : null;
+  $("#date").textContent = ix ? "Pronostics du " + new Date(ix.date + "T12:00:00").toLocaleDateString("fr-FR", {weekday: "long", day: "numeric", month: "long"}) : "";
+  const ds = (state.days && state.days.days) || [];
+  $("#days").innerHTML = ds.length > 1 ? "Jour : " + ds.slice().reverse().map(d => `<button class="${d === state.day ? "on" : ""}" data-day="${d}">${dayLabel(d)}</button>`).join("") : "";
+  document.querySelectorAll("#days [data-day]").forEach(el => el.onclick = async () => { state.reunion = null; state.memDay = null; await loadDay(el.dataset.day); render(); });
+}
+// l'appli ouverte longtemps ne reste jamais figée sur d'anciennes courses : on vérifie périodiquement qu'une nouvelle publication n'existe pas
+async function refreshIfNew() {
+  const cur = state.index && state.index.generated, ix = await j("data/index.json");
+  if (!ix || ix.generated === cur) return false;
+  state.days = (await j("data/days.json")) || state.days; state.stats = (await j("data/stats.json")) || state.stats;
+  state.learning = (await j("data/learning.json")) || state.learning; state.memory = null;
+  Object.keys(raceCache).forEach(k => delete raceCache[k]);
+  await loadDay(state.day && state.days && state.days.days.includes(state.day) ? state.day : ix.date);
+  return true;
+}
 async function init() {
-  state.index = await j("data/index.json");
+  state.days = await j("data/days.json");
+  await loadDay(state.days && state.days.latest);
   state.stats = await j("data/stats.json");
   state.learning = await j("data/learning.json");
-  $("#date").textContent = state.index ? "Pronostics du " + new Date(state.index.date).toLocaleDateString("fr-FR", {weekday: "long", day: "numeric", month: "long"}) : "";
   document.querySelectorAll("#tabs button").forEach(b => b.onclick = () => {
     document.querySelectorAll("#tabs button").forEach(x => x.classList.toggle("on", x === b));
     state.tab = b.dataset.d; state.reunion = null; state.memDay = null; render();
   });
   render();
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) refreshIfNew().then(c => c && render()).catch(() => {}); });
+  setInterval(() => refreshIfNew().then(c => c && render()).catch(() => {}), 10 * 60 * 1000);
 }
 
 function render() {
@@ -159,7 +180,7 @@ async function detailImpl(id) {
   const app = $("#app");
   app.innerHTML = "Chargement…";
   const r = raceCache[id] || await j(`data/races/${id}.json`);
-  if (!r) { app.innerHTML = '<button class="back" id="back">← Retour</button><div class="card">Course indisponible (réseau ?). <button class="btn" id="retry">Réessayer</button></div>'; $("#back").onclick = render; $("#retry").onclick = () => detail(id); return; }
+  if (!r) { if (await refreshIfNew().catch(() => false)) { render(); return; } app.innerHTML = '<button class="back" id="back">← Retour</button><div class="card">Course indisponible (réseau ?). <button class="btn" id="retry">Réessayer</button></div>'; $("#back").onclick = render; $("#retry").onclick = () => detail(id); return; }
   raceCache[id] = r;
   const runners = r.runners || [];
   const maxp = Math.max(0.0001, ...runners.map(x => x.p_win || 0));
@@ -287,7 +308,12 @@ const SORTS = {num: "N°", rank: "Pronostic", odds: "Cote"};
 async function reunionDetail(app, k) {
   const list = state.index.races.filter(r => String(r.reunion) === String(k));
   app.innerHTML = "Chargement…";
-  const full = await Promise.all(list.map(async r => raceCache[r.race_id] || (raceCache[r.race_id] = await j(`data/races/${r.race_id}.json`))));
+  let full = await Promise.all(list.map(async r => raceCache[r.race_id] || (raceCache[r.race_id] = await j(`data/races/${r.race_id}.json`))));
+  if (list.length && full.every(r => !r)) {                       // fichiers introuvables : l'écran date d'avant une nouvelle publication -> on se resynchronise
+    delete raceCache[list[0].race_id];
+    if (await refreshIfNew().catch(() => false)) { state.reunion = null; return render(); }
+  }
+  full = full.map(r => r || null);
   const sm = state.sortMode || "num";
   const cmp = {num: (a, b) => a.num - b.num, rank: (a, b) => (a.rank || 99) - (b.rank || 99), odds: (a, b) => (a.odds || 9999) - (b.odds || 9999)}[sm];
   app.innerHTML = `<button class="back" id="back">← Réunions</button><h2>R${esc(k)} · ${esc(list[0]?.hippodrome || "")}</h2>

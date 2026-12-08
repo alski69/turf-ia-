@@ -20,14 +20,27 @@ async function purgeAndReload() {
 }
 // ---- mémoire de l'écran : on revient exactement où l'on était (même après rechargement ou mise à jour de l'appli) ----
 const UI_KEY = "turf-ui-v1";
+let _busy = false, _busyT;
 function saveUI() {
+  if (_busy) return;                                   // pendant un chargement la page est courte : on ne mémorise pas un faux « haut de page »
   try { localStorage.setItem(UI_KEY, JSON.stringify({tab: state.tab, day: state.day, reunion: state.reunion, sort: state.sortMode, memDay: state.memDay,
     horse: state.horseView || null, ry: state.reunionY || 0, y: window.scrollY, ts: Date.now()})); } catch {}
 }
 function loadUI() {
   try { const u = JSON.parse(localStorage.getItem(UI_KEY) || "null"); return u && Date.now() - u.ts < 12 * 3600e3 ? u : null; } catch { return null; }
 }
-function restoreY() { const y = state.pendingY; state.pendingY = null; window.scrollTo(0, y || 0); }
+function restoreY() {
+  const y = state.pendingY || 0; state.pendingY = null;
+  window.scrollTo(0, y);
+  let n = 0;                                           // la page peut encore grandir (images, tableaux) : on réessaie jusqu'à atteindre la position
+  const t = setInterval(() => {
+    if (Math.abs(window.scrollY - y) < 4 || ++n > 25 || _userScrolled) { clearInterval(t); _busy = false; clearTimeout(_busyT); if (n <= 25) saveUI(); return; }
+    window.scrollTo(0, y);
+  }, 120);
+  _userScrolled = false;
+}
+let _userScrolled = false;
+["touchstart", "wheel"].forEach(e => window.addEventListener(e, () => { _userScrolled = true; }, {passive: true}));
 let _sv; window.addEventListener("scroll", () => { clearTimeout(_sv); _sv = setTimeout(saveUI, 300); }, {passive: true});
 window.addEventListener("pagehide", saveUI);
 
@@ -97,6 +110,7 @@ async function init() {
 
 function render() {
   state.horseView = null;
+  _busy = true; clearTimeout(_busyT); _busyT = setTimeout(() => { _busy = false; }, 8000);
   try { renderImpl(); } catch (e) { showError(e); }
   saveUI();
 }

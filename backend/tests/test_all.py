@@ -412,3 +412,18 @@ def test_zeturf_history_feeds_lines_for_foreign_races(conn):
     first, second = (r for r in runners if r["finish_pos"] in (1, 2))
     rows = {r["horse_key"]: r for r in db.rows(conn, "SELECT * FROM hist_results")}
     assert lines._ahead(rows[first["horse_key"]], rows[second["horse_key"]], False) is True
+
+
+def test_refresh_arrivals_shows_result_without_settling(conn, monkeypatch, tmp_path):
+    """Dans la journée l'arrivée s'affiche (finish_pos) ; le règlement / l'apprentissage restent faits le soir."""
+    from turf import export
+    prog, part = json.loads((FX / "programme.json").read_text()), json.loads((FX / "participants.json").read_text())
+    monkeypatch.setattr(pmu, "get_json", lambda path: part if path.endswith("/participants") else prog)
+    pmu.collect_day(conn, "2026-12-05", history=False)
+    conn.execute("UPDATE runners SET finish_pos=NULL WHERE race_id='20261205_R1_C3'"); conn.commit()
+    assert pmu.refresh_arrivals(conn, "2026-12-05")["arrivals_refreshed"] == 1
+    assert conn.execute("SELECT COUNT(*) FROM runners WHERE race_id='20261205_R1_C3' AND finish_pos=1").fetchone()[0] == 1
+    assert conn.execute("SELECT status FROM races WHERE race_id='20261205_R1_C3'").fetchone()[0] != "SETTLED"
+    export.export_day(conn, "2026-12-05", out=tmp_path, predict=False)
+    idx = json.loads((tmp_path / "index.json").read_text())
+    assert any(r["winner"] for r in idx["races"])

@@ -104,8 +104,16 @@ def main(argv=None):
         day = target_day()
         try:
             print(pmu().collect_day(conn, day, history=False))
+            for d in {day, dt.datetime.now(ZoneInfo("Europe/Paris")).date().isoformat()}:     # + aujourd'hui si on publie déjà demain
+                print(pmu().refresh_arrivals(conn, d))        # arrivées PMU affichées dès qu'elles tombent
         except Exception as e:                   # PMU momentanément indisponible : on republie l'existant sans erreur
             print({"odds_refresh": "indisponible", "error": str(e)})
+        try:
+            from .collect import zeturf
+            for d in {day, dt.datetime.now(ZoneInfo("Europe/Paris")).date().isoformat()}:
+                print(zeturf.refresh_arrivals(conn, d))       # idem pour les réunions hors PMU
+        except Exception as e:
+            print({"zeturf_arrivals": "indisponible", "error": str(e)})
         print({"date": day, "races_exported": export.publish_day(conn, day, predict=False)}); export.export_stats(conn)
     elif a.cmd == "morning":                     # matin : derniers règlements + rafraîchit le jour (non-partants, cotes)
         yest = (dt.date.fromisoformat(day) - dt.timedelta(days=1)).isoformat()

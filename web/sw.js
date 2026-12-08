@@ -14,8 +14,7 @@ self.addEventListener("activate", e => e.waitUntil((async () => {
   const old = (await caches.keys()).filter(k => k.startsWith("turf-shell-") && k !== SHELL);
   await Promise.all(old.map(k => caches.delete(k)));
   await clients.claim();
-  // une ancienne version était en place : on recharge les pages ouvertes pour qu'elles passent sur le nouveau code
-  if (old.length) for (const c of await clients.matchAll({type: "window"})) c.navigate(c.url).catch(() => {});
+  // on ne recharge PAS les pages ouvertes : l'utilisateur garde son écran ; le nouveau code est pris au prochain lancement
 })()));
 
 // Réseau d'abord (toujours la version fraîche), cache uniquement en secours hors-ligne.

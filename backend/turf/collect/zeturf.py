@@ -149,7 +149,7 @@ def backfill(conn, days=21):
     return out
 
 
-def collect_day(conn, date_iso, history=True, store=True):
+def collect_day(conn, date_iso, history=True, store=True, wanted=None):
     """Ajoute les réunions du jour que le PMU n'a pas. Ne touche jamais aux réunions/courses déjà fournies par le PMU."""
     s = requests.Session()
     s.headers["User-Agent"] = UA
@@ -159,6 +159,9 @@ def collect_day(conn, date_iso, history=True, store=True):
     if not parse_reunions(html, date_iso):
         html = _get(s, f"/fr/programmes-et-pronostics-du-jour?date={date_iso}")
     extra = {n: slug for n, slug in parse_reunions(html, date_iso).items() if n not in have}
+    if wanted is not None:                                   # mode « arrivées » : uniquement les réunions/courses demandées
+        wr = {int(w.split("_R")[1].split("_C")[0]) for w in wanted}
+        extra = {n: sl for n, sl in extra.items() if n in wr}
     pages = races = skipped = 0
     for n, slug in sorted(extra.items()):
         try:
@@ -167,6 +170,8 @@ def collect_day(conn, date_iso, history=True, store=True):
             log.warning("réunion R%s ignorée: %s", n, e)
             continue
         for c, path in sorted(links.items()):
+            if wanted is not None and f"{date_iso.replace('-', '')}_R{n}_C{c}" not in wanted:
+                continue
             if pages >= MAX_PAGES:
                 break
             pages += 1
@@ -193,3 +198,14 @@ def collect_day(conn, date_iso, history=True, store=True):
             races += 1
         conn.commit()
     return {"zeturf_reunions": len(extra), "zeturf_races": races, "skipped": skipped}
+
+
+def refresh_arrivals(conn, date_iso):
+    """Courses hors PMU déjà parties (depuis > 25 min) dont l'arrivée n'est pas encore connue : on relit uniquement celles-là."""
+    limit = int((time.time() - 25 * 60) * 1000)
+    wanted = {r[0] for r in conn.execute(
+        """SELECT race_id FROM races WHERE date=? AND source='ZETURF' AND start_ts IS NOT NULL AND start_ts<?
+           AND NOT EXISTS (SELECT 1 FROM runners x WHERE x.race_id=races.race_id AND x.finish_pos IS NOT NULL)""", (date_iso, limit))}
+    if not wanted:
+        return {"zeturf_arrivals": 0}
+    return collect_day(conn, date_iso, history=False, store=True, wanted=wanted)

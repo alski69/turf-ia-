@@ -3,7 +3,7 @@ on:
   schedule:
     - cron: "0 19 * * *"     # 21h Paris en été   (le contrôle d'heure ci-dessous écarte l'autre)
     - cron: "0 20 * * *"     # 21h Paris en hiver
-    - cron: "20 6-16 * * *"  # journée : cotes PMU rafraîchies chaque heure (8h-18h Paris)
+    - cron: "20 6-19 * * *"  # journée : cotes PMU rafraîchies chaque heure (8h-18h Paris)
     - cron: "30 4 * * *"     # matin : derniers règlements + rafraîchissement du jour
   workflow_dispatch:
     inputs:
@@ -21,7 +21,7 @@ jobs:
         run: |
           if [ "${{ github.event_name }}" = workflow_dispatch ]; then MODE="${{ github.event.inputs.mode }}"; RUN=true
           elif [ "${{ github.event.schedule }}" = "30 4 * * *" ]; then MODE=morning; RUN=true
-          elif [ "${{ github.event.schedule }}" = "20 6-16 * * *" ]; then MODE=odds; RUN=true
+          elif [ "${{ github.event.schedule }}" = "20 6-19 * * *" ]; then MODE=odds; RUN=true
           elif [ "$(TZ=Europe/Paris date +%H)" = 21 ]; then MODE=evening; RUN=true
           else MODE=none; RUN=false; fi
           echo "run=$RUN" >> "$GITHUB_OUTPUT"; echo "mode=${MODE:-evening}" >> "$GITHUB_OUTPUT"

@@ -248,6 +248,28 @@ def collect_day(conn, date_iso, history=True):
     return {"date": date_iso, "races": len(races), "ok": n_ok}
 
 
+def refresh_arrivals(conn, date_iso):
+    """Dans la journée : affiche les arrivées dès qu'elles sont connues (finish_pos des partants), SANS régler la course :
+    le règlement et l'apprentissage restent faits par la passe du soir (collect_results)."""
+    base = f"/programme/{_ddmmyyyy(date_iso)}"
+    n = 0
+    for r in parse_programme(get_json(base), date_iso):
+        if not r["_arrival"]:
+            continue
+        ex = conn.execute("SELECT status FROM races WHERE race_id=?", (r["race_id"],)).fetchone()
+        if not ex or ex["status"] == "SETTLED":
+            continue
+        try:
+            for row in parse_participants(get_json(f"{base}/R{r['reunion']}/C{r['course']}/participants"), r):
+                db.upsert(conn, "runners", row)
+            conn.execute("UPDATE races SET arrival_json=? WHERE race_id=?", (json.dumps(r["_arrival"]), r["race_id"]))
+            n += 1
+        except Exception as e:
+            log.warning("arrivée %s ignorée: %s", r["race_id"], e)
+    conn.commit()
+    return {"arrivals_refreshed": n}
+
+
 def collect_results(conn, date_iso):
     """Récupère l'arrivée officielle, met à jour les partants puis déclenche la boucle de rétroaction."""
     base = f"/programme/{_ddmmyyyy(date_iso)}"

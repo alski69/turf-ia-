@@ -64,3 +64,4 @@ table.partants th:nth-child(4),table.partants td:nth-child(4){width:48px}
 table.partants td{overflow-wrap:anywhere}
 main .card{overflow:hidden}
 .vsbox.warn{background:#fff3cd;color:#5c4400;font-size:.88em}
+.vsbox.arr{background:#1f7a4d14;border-left:3px solid var(--ok,#1f7a4d)}

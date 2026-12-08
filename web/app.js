@@ -18,6 +18,19 @@ async function purgeAndReload() {
   try { for (const k of await caches.keys()) await caches.delete(k); } catch {}
   location.reload();
 }
+// ---- mémoire de l'écran : on revient exactement où l'on était (même après rechargement ou mise à jour de l'appli) ----
+const UI_KEY = "turf-ui-v1";
+function saveUI() {
+  try { localStorage.setItem(UI_KEY, JSON.stringify({tab: state.tab, day: state.day, reunion: state.reunion, sort: state.sortMode, memDay: state.memDay,
+    horse: state.horseView || null, ry: state.reunionY || 0, y: window.scrollY, ts: Date.now()})); } catch {}
+}
+function loadUI() {
+  try { const u = JSON.parse(localStorage.getItem(UI_KEY) || "null"); return u && Date.now() - u.ts < 12 * 3600e3 ? u : null; } catch { return null; }
+}
+function restoreY() { const y = state.pendingY; state.pendingY = null; window.scrollTo(0, y || 0); }
+let _sv; window.addEventListener("scroll", () => { clearTimeout(_sv); _sv = setTimeout(saveUI, 300); }, {passive: true});
+window.addEventListener("pagehide", saveUI);
+
 function showError(err, retry) {
   console.error(err);
   $("#app").innerHTML = `<button class="back" id="back">← Retour</button><div class="card"><b>Oups, l'affichage a rencontré un problème.</b>
@@ -59,20 +72,33 @@ async function refreshIfNew() {
 }
 async function init() {
   state.days = await j("data/days.json");
-  await loadDay(state.days && state.days.latest);
+  const u = loadUI();
+  if (u) { state.tab = u.tab || "REUNIONS"; state.sortMode = u.sort; state.reunion = u.reunion; state.memDay = u.memDay; state.pendingY = u.y; }
+  const ds = (state.days && state.days.days) || [];
+  await loadDay(u && ds.includes(u.day) ? u.day : state.days && state.days.latest);
+  if (u && u.reunion != null && !(state.index && state.index.races.some(r => String(r.reunion) === String(u.reunion)))) state.reunion = null;
   state.stats = await j("data/stats.json");
   state.learning = await j("data/learning.json");
   document.querySelectorAll("#tabs button").forEach(b => b.onclick = () => {
     document.querySelectorAll("#tabs button").forEach(x => x.classList.toggle("on", x === b));
-    state.tab = b.dataset.d; state.reunion = null; state.memDay = null; render();
+    state.tab = b.dataset.d; state.reunion = null; state.memDay = null; state.pendingY = 0; render();
   });
   render();
-  document.addEventListener("visibilitychange", () => { if (!document.hidden) refreshIfNew().then(c => c && render()).catch(() => {}); });
-  setInterval(() => refreshIfNew().then(c => c && render()).catch(() => {}), 10 * 60 * 1000);
+  if (u && u.horse) {                                              // on rouvre la fiche cheval où l'on s'était arrêté
+    state.reunionY = u.ry || 0; state.pendingY = u.y;
+    const r = raceCache[u.horse.id] || (raceCache[u.horse.id] = await j(`data/races/${u.horse.id}.json`));
+    if (r) horse(u.horse.id, u.horse.num);
+  }
+  // nouvelle publication : on met les données à jour SANS quitter l'écran en cours ni remonter en haut
+  const soft = async () => { const inHorse = !!state.horseView, y = window.scrollY; if (await refreshIfNew() && !inHorse) { state.pendingY = y; render(); } };
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) soft().catch(() => {}); });
+  setInterval(() => soft().catch(() => {}), 10 * 60 * 1000);
 }
 
 function render() {
+  state.horseView = null;
   try { renderImpl(); } catch (e) { showError(e); }
+  saveUI();
 }
 function renderImpl() {
   const app = $("#app");
@@ -198,11 +224,13 @@ async function detailImpl(id) {
     const open = () => horse(id, Number(el.dataset.num));
     el.onclick = open; el.onkeydown = e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); open(); } };
   });
-  window.scrollTo(0, 0);
+  restoreY();
 }
 
 // ------------------------------------------------------------------ vue cheval
 function horse(id, num) {
+  state.horseView = {id, num};
+  saveUI();
   try { horseImpl(id, num); } catch (e) { showError(e, () => horse(id, num)); }
 }
 function horseImpl(id, num) {
@@ -251,8 +279,11 @@ function horseImpl(id, num) {
     <h2>Entraîneur & engagements</h2><div class="card">${trainerHtml(x)}</div>
     <h2>Lignes directes</h2>${direct}
     <h2>Lignes indirectes</h2>${indirect}`;
-  $("#back").onclick = () => detail(id);
-  window.scrollTo(0, 0);
+  $("#back").onclick = () => {
+    state.horseView = null;
+    if (state.reunion != null) { state.pendingY = state.reunionY || 0; render(); } else detail(id);   // retour à la réunion, à la même place
+  };
+  restoreY();
 }
 
 function bilan(app) {
@@ -279,8 +310,9 @@ async function reunions(app) {
   state.index.races.forEach(r => (by[r.reunion] ||= {h: r.hippodrome, rs: []}).rs.push(r));
   app.innerHTML = Object.entries(by).map(([k, g]) => `<div class="card race" data-r="${esc(k)}" role="button" tabindex="0">
     <div class="row"><b>R${esc(k)} · ${esc(g.h)}</b>${g.rs[0].source === "ZETURF" ? ' <span class="vs mut">hors PMU</span>' : ""}<span class="sp"></span><span class="chev">›</span></div>
-    <div class="mut">${pl(g.rs.length, "course", "courses")} · ${[...new Set(g.rs.map(r => LABEL[r.discipline]))].join(", ")} · ${g.rs.reduce((a, r) => a + (r.n || 0), 0)} partants</div></div>`).join("");
-  app.querySelectorAll("[data-r]").forEach(el => el.onclick = () => { state.reunion = el.dataset.r; render(); });
+    <div class="mut">${pl(g.rs.length, "course", "courses")} · ${[...new Set(g.rs.map(r => LABEL[r.discipline]))].join(", ")} · ${g.rs.reduce((a, r) => a + (r.n || 0), 0)} partants${g.rs.some(r => r.winner) ? ` · ${g.rs.filter(r => r.winner).length}/${g.rs.length} terminées` : ""}</div></div>`).join("");
+  app.querySelectorAll("[data-r]").forEach(el => el.onclick = () => { state.listY = window.scrollY; state.reunion = el.dataset.r; state.pendingY = 0; render(); });
+  restoreY();
 }
 // positions face au favori (lignes directes / indirectes / aucune ligne)
 const refWord = fl => fl && fl.ref_kind === "model" ? "notre n°1" : "le favori";
@@ -320,6 +352,10 @@ async function reunionDetail(app, k) {
       const top = [...all].sort((a, b) => (a.rank || 99) - (b.rank || 99)).slice(0, 3);
       const pick = top.map((x, n) => `<div class="pk"><span class="mut">${n + 1}.</span> <span class="num">${x.num}</span> <b>${esc(x.name)}</b>${x.role ? ` <span class="pill ${x.role}">${x.role}</span>` : ""}
         <span class="mut">${(x.confidence || 0).toFixed(0)}%</span>${x.odds ? ` <span class="cote">${cote(x.odds)}</span>` : ""}${x.finish_pos ? ` <span class="${x.finish_pos <= 3 ? "ok" : "mut"}">→ ${ordn(x.finish_pos)}</span>` : ""}</div>`).join("");
+      const done = all.filter(x => x.finish_pos).sort((a, b) => a.finish_pos - b.finish_pos);
+      const top3n = top.map(t => t.num);
+      const arrBlock = !done.length ? "" : `<div class="vsbox arr"><b>🏁 Arrivée</b>${done.slice(0, 5).map(x => `<div class="pk">${ordn(x.finish_pos)} <span class="num">${x.num}</span> <b>${esc(x.name)}</b>${x.odds ? ` <span class="cote">${cote(x.odds)}</span>` : ""}${x.finish_pos <= 3 && top3n.includes(x.num) ? ' <span class="ok">✔ dans notre top 3</span>' : ""}</div>`).join("")}
+        <div class="mut">${done[0] && top[0] && done[0].num === top[0].num ? '<span class="ok">✔ notre n°1 a gagné</span>' : done[0] && top3n.includes(done[0].num) ? "le gagnant était dans notre top 3" : "le gagnant n'était pas dans notre top 3"}</div></div>`;
       const refLine = !fl ? "" : fl.ref_kind === "market"
         ? `<div class="mut">⭐ Favori du marché : <span class="num">${fl.ref_num}</span> <b>${esc(fl.ref_name || "")}</b> <span class="cote">${cote(fl.ref_odds)}</span></div>`
         : `<div class="mut">Cotes pas encore publiées : lignes calculées face à notre n°1, <span class="num">${fl.ref_num}</span> <b>${esc(fl.ref_name || "")}</b>.</div>`;
@@ -327,19 +363,20 @@ async function reunionDetail(app, k) {
         const x = all.find(h => h.num === n), v = (fl.by_num || {})[String(n)];
         return x && v ? `<div class="pk"><span class="num">${n}</span> <b>${esc(x.name)}</b> ${vsChip(x, fl)}${vsDetail({...v, direct: (v.direct || []).slice(0, 1), indirect: (v.indirect || []).slice(0, 1)}, fl)}</div>` : "";
       }).join("")}</div>`;
-      return `<div class="card"><div class="row"><b>C${r.course}</b><span class="sp">${esc(r.name || "")}</span><span class="mut">${hhmm(r.start_ts)}</span></div>
+      return `<div class="card"><div class="row"><b>C${r.course}</b><span class="sp">${esc(r.name || "")}</span><span class="mut">${hhmm(r.start_ts)}</span>${done.length ? ' <span class="vs ok">terminée</span>' : ""}</div>
         <div class="mut">${dist(r.distance)} · ${LABEL[r.discipline] || ""} · ${esc(r.going || "")} · ${all.length} partants</div>
         ${r.source === "ZETURF" ? '<div class="vsbox warn">Course hors PMU (programme ZEturf) : <b>pronostic indicatif</b> (musique, poids, corde, âge, et lignes quand les chevaux se sont déjà croisés dans nos arrivées recueillies). Historique encore court : « Aucune ligne » signifie ici qu\'on ne les a pas vus ensemble. Pas de cotes.</div>' : ""}
+        ${arrBlock}
         <div class="vsbox"><b>Notre pronostic${r.source === "ZETURF" ? " (indicatif)" : ""}</b>${pick}</div>${refLine}${tops}
         <table class="partants"><tr><th>N°</th><th>Cheval · jockey · musique</th><th>Cote</th><th>Conf.</th></tr>
         ${rs.map(x => `<tr class="rrow" data-id="${esc(r.race_id)}" data-num="${x.num}"><td><span class="num">${x.num}</span></td>
           <td><b>${esc(x.name)}</b>${favTag(x)} ${shoeMini(x, r.discipline)}${x.role ? ` <span class="pill ${x.role}">${x.role}</span>` : ""}<div class="mut">${esc(x.jockey || "")}</div>${vsChip(x, fl)}<div class="mut mus">${esc(x.music || "")}</div></td>
           <td class="cote">${coteTd(x)}</td><td>${(x.confidence || 0).toFixed(0)}%<div class="mut">${x.rank ? x.rank + "ᵉ" : ""}</div></td></tr>`).join("")}</table></div>`;
     }).join("");
-  $("#back").onclick = () => { state.reunion = null; render(); };
-  app.querySelectorAll("[data-sort]").forEach(el => el.onclick = () => { state.sortMode = el.dataset.sort; render(); });
-  app.querySelectorAll("tr.rrow").forEach(el => el.onclick = () => horse(el.dataset.id, Number(el.dataset.num)));
-  window.scrollTo(0, 0);
+  $("#back").onclick = () => { state.reunion = null; state.pendingY = state.listY || 0; render(); };
+  app.querySelectorAll("[data-sort]").forEach(el => el.onclick = () => { state.sortMode = el.dataset.sort; state.pendingY = window.scrollY; render(); });
+  app.querySelectorAll("tr.rrow").forEach(el => el.onclick = () => { state.reunionY = window.scrollY; horse(el.dataset.id, Number(el.dataset.num)); });
+  restoreY();
 }
 
 // ------------------------------------------------------------------ mémoire : pronostics passés vs arrivées
@@ -368,7 +405,7 @@ async function memoireDay(app, date) {
         <span class="mut">${p.confidence}%</span>${p.odds ? ` <span class="cote">${cote(p.odds)}</span>` : ""} <span class="${p.finish_pos && p.finish_pos <= 3 ? "ok" : "mut"}">→ ${ordn(p.finish_pos)}</span>`).join("<br>")}</div>
       <div style="margin-top:6px"><b>Arrivée</b><br>${r.arrival.map(a => `${ordn(a.pos)} <span class="num">${a.num}</span> ${esc(a.name || "")}${a.odds ? ` <span class="cote">${cote(a.odds)}</span>` : ""}`).join("<br>")}</div></div>`).join("");
   $("#back").onclick = back;
-  window.scrollTo(0, 0);
+  restoreY();
 }
 
 const TREND = {"amélioration": "📈 en amélioration", "stable": "➖ stable", "dégradation": "📉 en dégradation"};

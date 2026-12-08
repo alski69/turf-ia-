@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: "evening (pronostics de demain) | morning | odds (rafraîchit les cotes) | fixhist (nettoie l'historique) | repair (répare + réapprend) | replay (rattrapage d'apprentissage) | daily | nightly | backfill"
+        description: "evening (pronostics de demain) | morning | odds (rafraîchit les cotes) | zebackfill (historique des réunions hors PMU) | fixhist (nettoie l'historique) | repair (répare + réapprend) | replay (rattrapage d'apprentissage) | daily | nightly | backfill"
         default: "evening"
 permissions: {contents: write, pages: write, id-token: write}
 concurrency: {group: turf, cancel-in-progress: false}
@@ -48,7 +48,7 @@ jobs:
         env: {TURF_DB: "${{ github.workspace }}/data/turf.sqlite"}
         run: |
           MODE="${{ needs.gate.outputs.mode }}"
-          python -m turf.cli "$MODE" $( [ "$MODE" = backfill ] && echo "--days 45" )
+          python -m turf.cli "$MODE" $( [ "$MODE" = backfill ] && echo "--days 45" ) $( [ "$MODE" = zebackfill ] && echo "--days 21" )
       - name: Sauvegarder la base (1 seul commit orphelin = pas de croissance de l'historique git)
         if: needs.gate.outputs.mode != 'odds'      # le rafraîchissement horaire des cotes ne modifie rien de durable
         run: |

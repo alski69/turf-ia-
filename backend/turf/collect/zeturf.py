@@ -121,12 +121,43 @@ def parse_race(html, date_iso, reunion, course):
     return meta, runners, arrival
 
 
-def collect_day(conn, date_iso, history=True):
+def to_history(conn, meta, runners):
+    """Verse une course ZEturf terminée dans l'historique (même format que les courses PMU réglées) : classés = arrivée officielle,
+    les autres partants sont « non classés » (donc derrière les classés ; deux non-classés ne sont jamais départagés)."""
+    hid = f"{meta['date']}|{(meta['hippodrome'] or '').upper()}|{meta['distance']}|{meta['name']}"
+    db.upsert(conn, "hist_races", {"hist_id": hid, "date": meta["date"], "hippodrome": (meta["hippodrome"] or "").upper(),
+              "name": meta["name"], "discipline": meta["discipline"], "distance": meta["distance"], "going": meta["going"],
+              "track_type": None, "field_size": len(runners), "prize": meta["prize"]}, replace=False)
+    for r in runners:
+        db.upsert(conn, "hist_results", {"hist_id": hid, "horse_key": r["horse_key"], "place": r.get("finish_pos"), "code": "OK",
+                  "weight": r.get("weight"), "rk": None, "margin": None, "name": r["name"]}, replace=False)
+
+
+def backfill(conn, days=21):
+    """Rattrapage de l'historique des réunions hors PMU sur les `days` derniers jours (arrivées + noms complets)."""
+    first = conn.execute("SELECT MIN(date) FROM races WHERE COALESCE(source,'PMU')<>'ZETURF'").fetchone()[0]
+    out = []
+    today = dt.date.today()
+    for i in range(days, 0, -1):
+        d = (today - dt.timedelta(days=i)).isoformat()
+        if first and d < first:                      # avant notre première collecte PMU on ne sait pas distinguer les réunions PMU
+            continue
+        try:
+            out.append((d, collect_day(conn, d, history=False, store=False)))
+        except Exception as e:
+            out.append((d, {"error": str(e)}))
+    return out
+
+
+def collect_day(conn, date_iso, history=True, store=True):
     """Ajoute les réunions du jour que le PMU n'a pas. Ne touche jamais aux réunions/courses déjà fournies par le PMU."""
     s = requests.Session()
     s.headers["User-Agent"] = UA
     have = {r[0] for r in conn.execute("SELECT DISTINCT reunion FROM races WHERE date=? AND COALESCE(source,'PMU')<>'ZETURF'", (date_iso,))}
-    html = _get(s, f"/fr/programmes-et-pronostics-du-jour?date={date_iso}")
+    # page « résultats » datée : fonctionne pour aujourd'hui, demain et les jours passés
+    html = _get(s, f"/fr/resultats-et-rapports-du-jour/{date_iso}")
+    if not parse_reunions(html, date_iso):
+        html = _get(s, f"/fr/programmes-et-pronostics-du-jour?date={date_iso}")
     extra = {n: slug for n, slug in parse_reunions(html, date_iso).items() if n not in have}
     pages = races = skipped = 0
     for n, slug in sorted(extra.items()):
@@ -149,12 +180,16 @@ def collect_day(conn, date_iso, history=True):
                 skipped += 1
                 continue
             meta, runners, arrival = parsed
-            db.upsert(conn, "races", meta)
-            conn.execute("DELETE FROM runners WHERE race_id=?", (meta["race_id"],))
             pos = {num: i + 1 for i, num in enumerate(arrival)}
             for row in runners:
                 row["finish_pos"] = pos.get(row["num"])
-                db.upsert(conn, "runners", row)
+            if store:                                   # courses à afficher / pronostiquer (jour courant)
+                db.upsert(conn, "races", meta)
+                conn.execute("DELETE FROM runners WHERE race_id=?", (meta["race_id"],))
+                for row in runners:
+                    db.upsert(conn, "runners", row)
+            if arrival:                                 # course terminée : alimente l'historique propre aux courses hors PMU (lignes)
+                to_history(conn, meta, runners)
             races += 1
         conn.commit()
     return {"zeturf_reunions": len(extra), "zeturf_races": races, "skipped": skipped}

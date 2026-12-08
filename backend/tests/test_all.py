@@ -394,3 +394,21 @@ def test_zeturf_parsers_and_foreign_races_flow(conn, tmp_path):
     assert export.export_day(conn, "2026-12-08", out=tmp_path, predict=False) == 1
     race = json.loads((tmp_path / "races" / "20261208_R10_C7.json").read_text())
     assert race["source"] == "ZETURF" and len(race["runners"]) == len(runners)
+
+
+def test_zeturf_history_feeds_lines_for_foreign_races(conn):
+    """Arrivées des réunions hors PMU -> historique -> lignes directes (A devant B) ; non classés derrière les classés."""
+    from turf import lines
+    from turf.collect import zeturf
+    html = (FX / "zeturf_race.html").read_text()
+    meta, runners, arrival = zeturf.parse_race(html, "2026-12-01", 10, 7)
+    for r in runners:
+        r["finish_pos"] = {n: i + 1 for i, n in enumerate(arrival)}.get(r["num"])
+    zeturf.to_history(conn, meta, runners)
+    n = conn.execute("SELECT COUNT(*) FROM hist_results").fetchone()[0]
+    assert n == len(runners) and conn.execute("SELECT COUNT(*) FROM hist_races").fetchone()[0] == 1
+    zeturf.to_history(conn, meta, runners)                                     # idempotent
+    assert conn.execute("SELECT COUNT(*) FROM hist_results").fetchone()[0] == n
+    first, second = (r for r in runners if r["finish_pos"] in (1, 2))
+    rows = {r["horse_key"]: r for r in db.rows(conn, "SELECT * FROM hist_results")}
+    assert lines._ahead(rows[first["horse_key"]], rows[second["horse_key"]], False) is True

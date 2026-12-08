@@ -117,7 +117,7 @@ def export_day(conn, date_iso, out=None, predict=True, main=True):
         # référence des lignes : favori du marché (cotes PMU) ; à défaut, tête de notre propre pronostic (indiqué comme tel)
         ref_kind, ref_num = ("market", fav["num"]) if fav else ("model", res["runners"][0]["num"] if res["runners"] else None)
         fav_lines = None
-        if ref_num is not None and race.get("source") != "ZETURF":          # réunions hors PMU : aucun historique -> pas de lignes (jamais de faux « Aucune ligne »)
+        if ref_num is not None:
             fl = favorite_lines(ref_num, line_data, names, {d["num"]: d["p_win"] for d in res["runners"]})
             fav_lines = {"ref_num": ref_num, "ref_name": names.get(ref_num), "ref_kind": ref_kind,
                          "ref_odds": fav["odds"] if fav else None, **fl}

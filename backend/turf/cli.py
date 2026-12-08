@@ -15,7 +15,7 @@ def target_day():
 
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="turf")
-    ap.add_argument("cmd", choices=["collect", "predict", "results", "train", "export", "daily", "nightly", "evening", "morning", "odds", "backfill", "replay", "repair", "fixhist", "demo"])
+    ap.add_argument("cmd", choices=["collect", "predict", "results", "train", "export", "daily", "nightly", "evening", "morning", "odds", "zebackfill", "backfill", "replay", "repair", "fixhist", "demo"])
     ap.add_argument("--date", default=None)
     ap.add_argument("--days", type=int, default=30)
     ap.add_argument("--no-history", action="store_true")
@@ -94,6 +94,12 @@ def main(argv=None):
             print({"zeturf_today": "indisponible", "error": str(e)})
         print(collect_all(tomorrow))
         print({"date": tomorrow, "races_exported": export.publish_day(conn, tomorrow)}); export.export_stats(conn)
+    elif a.cmd == "zebackfill":                  # rattrapage de l'historique des réunions hors PMU (lignes) ; ne touche pas aux courses PMU
+        from .collect import zeturf
+        for d, r in zeturf.backfill(conn, a.days):
+            print(d, r)
+        pub = target_day()                       # le site est redéployé à chaque exécution : on republie le jour courant
+        print({"date": pub, "races_exported": export.publish_day(conn, pub, predict=False)}); export.export_stats(conn)
     elif a.cmd == "odds":                        # journée : rafraîchit uniquement les cotes PMU et republie (aucun recalcul stocké)
         day = target_day()
         try:

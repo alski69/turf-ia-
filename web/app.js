@@ -235,7 +235,6 @@ function horseImpl(id, num) {
   const FL = r.fav_lines;
   const favCard = !FL ? "" : `<h2>Face ${FL.ref_kind === "model" ? "à notre n°1" : "au favori"} <span class="mut">(${FL.ref_num} ${esc(FL.ref_name || "")})</span></h2>
     <div class="card">${x.num === FL.ref_num ? "<b>C'est " + (FL.ref_kind === "model" ? "notre n°1" : "le favori du marché") + ".</b>" : vsChip(x, FL) + vsDetail((FL.by_num || {})[String(x.num)], FL)}</div>`;
-  if (r.source === "ZETURF") direct = indirect = '<div class="card mut">Course hors PMU : pas d\'historique de ce cheval dans notre base, donc aucune ligne directe ou indirecte n\'est calculable.</div>';
   const maxp = Math.max(0.0001, ...(r.runners || []).map(h => h.p_win || 0));
   app.innerHTML = `<button class="back" id="back">← ${esc(r.name || "Course")}</button>
     <div class="card"><div class="row"><span class="num">${x.num}</span><b class="big sp">${esc(x.name)}</b>
@@ -330,7 +329,7 @@ async function reunionDetail(app, k) {
       }).join("")}</div>`;
       return `<div class="card"><div class="row"><b>C${r.course}</b><span class="sp">${esc(r.name || "")}</span><span class="mut">${hhmm(r.start_ts)}</span></div>
         <div class="mut">${dist(r.distance)} · ${LABEL[r.discipline] || ""} · ${esc(r.going || "")} · ${all.length} partants</div>
-        ${r.source === "ZETURF" ? '<div class="vsbox warn">Course hors PMU (programme ZEturf) : pas d\'historique des chevaux chez nous, donc <b>pronostic indicatif</b> (musique, poids, corde, âge), <b>sans lignes</b> directes/indirectes ni cotes.</div>' : ""}
+        ${r.source === "ZETURF" ? '<div class="vsbox warn">Course hors PMU (programme ZEturf) : <b>pronostic indicatif</b> (musique, poids, corde, âge, et lignes quand les chevaux se sont déjà croisés dans nos arrivées recueillies). Historique encore court : « Aucune ligne » signifie ici qu\'on ne les a pas vus ensemble. Pas de cotes.</div>' : ""}
         <div class="vsbox"><b>Notre pronostic${r.source === "ZETURF" ? " (indicatif)" : ""}</b>${pick}</div>${refLine}${tops}
         <table class="partants"><tr><th>N°</th><th>Cheval · jockey · musique</th><th>Cote</th><th>Conf.</th></tr>
         ${rs.map(x => `<tr class="rrow" data-id="${esc(r.race_id)}" data-num="${x.num}"><td><span class="num">${x.num}</span></td>

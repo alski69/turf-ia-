@@ -105,6 +105,9 @@ def export_day(conn, date_iso, out=None, predict=True, main=True):
         # cotes (PMU) : favori du marché = plus petite cote ; strictement informatif, jamais utilisé pour calculer nos pronostics ici
         priced = sorted((d["odds"], d["num"]) for d in res["runners"] if d.get("odds"))
         favs = {n: i + 1 for i, (_, n) in enumerate(priced)}
+        if race.get("source") == "ZETURF":                 # pronostic indicatif : pas de rôle Base/Outsider/Tocard (trop peu de données)
+            for d in res["runners"]:
+                d["role"] = None
         for d in res["runners"]:
             ref = info.get(d["num"], {}).get("odds_ref")
             d["odds_ref"] = ref
@@ -114,14 +117,14 @@ def export_day(conn, date_iso, out=None, predict=True, main=True):
         # référence des lignes : favori du marché (cotes PMU) ; à défaut, tête de notre propre pronostic (indiqué comme tel)
         ref_kind, ref_num = ("market", fav["num"]) if fav else ("model", res["runners"][0]["num"] if res["runners"] else None)
         fav_lines = None
-        if ref_num is not None:
+        if ref_num is not None and race.get("source") != "ZETURF":          # réunions hors PMU : aucun historique -> pas de lignes (jamais de faux « Aucune ligne »)
             fl = favorite_lines(ref_num, line_data, names, {d["num"]: d["p_win"] for d in res["runners"]})
             fav_lines = {"ref_num": ref_num, "ref_name": names.get(ref_num), "ref_kind": ref_kind,
                          "ref_odds": fav["odds"] if fav else None, **fl}
             for d in res["runners"]:
                 d["vs_fav"] = "REF" if d["num"] == ref_num else (fl["by_num"].get(str(d["num"])) or {}).get("status")
         meta = {k: race[k] for k in ("race_id", "date", "reunion", "course", "hippodrome", "name", "discipline", "distance",
-                                    "track_type", "going", "corde", "start_mode", "prize", "start_ts", "status")}
+                                    "track_type", "going", "corde", "start_mode", "prize", "start_ts", "status", "source")}
         meta["weather"] = json.loads(race["weather_json"]) if race.get("weather_json") else None
         lines_by_horse = {str(n): horse_lines(n, line_data, names) for n in names}      # détail ; absent de la vue liste
         meta["favorite"] = fav
@@ -135,7 +138,7 @@ def export_day(conn, date_iso, out=None, predict=True, main=True):
                          "confidence": round(t["confidence"], 1),
                          "odds": info.get(t["num"], {}).get("odds")} for t in top],
                         "winner": next((d["num"] for d in res["runners"] if d["finish_pos"] == 1), None)})
-    if summary or main:
+    if summary:
         idx = {"date": date_iso, "generated": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"), "races": summary}
         _write(out / f"index-{date_iso}.json", idx)               # un index par jour : les anciens écrans ne perdent plus leurs courses
         if main:
@@ -151,7 +154,7 @@ def publish_day(conn, date_iso, out=None, predict=True):
     n = export_day(conn, date_iso, out=out, predict=predict)
     prev = (dt.date.fromisoformat(date_iso) - dt.timedelta(days=1)).isoformat()
     try:
-        export_day(conn, prev, out=out, predict=False, main=False)
+        export_day(conn, prev, out=out, predict=False, main=(n == 0))     # jour cible vide (panne de collecte) : la veille reste la page d'accueil
     except Exception as e:                                        # la veille est un bonus : jamais bloquant
         print({"prev_day_export": "échec", "error": str(e)})
     return n

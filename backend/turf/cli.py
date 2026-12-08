@@ -87,6 +87,11 @@ def main(argv=None):
         if dt.date.fromisoformat(day).weekday() == 6:   # ré-entraînement GBM le dimanche
             for d in config.DISCIPLINES:
                 print(training.train(conn, d))
+        try:                                     # réunions hors PMU du jour qui s'achève : programme + arrivées, pour la consultation de la veille
+            from .collect import zeturf
+            print(zeturf.collect_day(conn, day))
+        except Exception as e:
+            print({"zeturf_today": "indisponible", "error": str(e)})
         print(collect_all(tomorrow))
         print({"date": tomorrow, "races_exported": export.publish_day(conn, tomorrow)}); export.export_stats(conn)
     elif a.cmd == "odds":                        # journée : rafraîchit uniquement les cotes PMU et republie (aucun recalcul stocké)

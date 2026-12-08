@@ -2,3 +2,4 @@ numpy>=1.26
 scikit-learn>=1.4
 requests>=2.31
 pytest>=8
+beautifulsoup4>=4.12

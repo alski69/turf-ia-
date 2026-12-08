@@ -11,7 +11,8 @@ CREATE TABLE IF NOT EXISTS races(
   prize INTEGER, nb_runners INTEGER, start_ts INTEGER,
   weather_json TEXT, conditions TEXT,
   status TEXT DEFAULT 'SCHEDULED',    -- SCHEDULED | SETTLED
-  arrival_json TEXT);
+  arrival_json TEXT,
+  source TEXT);                       -- NULL/PMU | ZETURF (réunions absentes du PMU, programme seul)
 CREATE INDEX IF NOT EXISTS ix_races_date ON races(date, discipline);
 
 CREATE TABLE IF NOT EXISTS runners(

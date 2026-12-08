@@ -235,6 +235,7 @@ function horseImpl(id, num) {
   const FL = r.fav_lines;
   const favCard = !FL ? "" : `<h2>Face ${FL.ref_kind === "model" ? "à notre n°1" : "au favori"} <span class="mut">(${FL.ref_num} ${esc(FL.ref_name || "")})</span></h2>
     <div class="card">${x.num === FL.ref_num ? "<b>C'est " + (FL.ref_kind === "model" ? "notre n°1" : "le favori du marché") + ".</b>" : vsChip(x, FL) + vsDetail((FL.by_num || {})[String(x.num)], FL)}</div>`;
+  if (r.source === "ZETURF") direct = indirect = '<div class="card mut">Course hors PMU : pas d\'historique de ce cheval dans notre base, donc aucune ligne directe ou indirecte n\'est calculable.</div>';
   const maxp = Math.max(0.0001, ...(r.runners || []).map(h => h.p_win || 0));
   app.innerHTML = `<button class="back" id="back">← ${esc(r.name || "Course")}</button>
     <div class="card"><div class="row"><span class="num">${x.num}</span><b class="big sp">${esc(x.name)}</b>
@@ -278,7 +279,7 @@ async function reunions(app) {
   const by = {};
   state.index.races.forEach(r => (by[r.reunion] ||= {h: r.hippodrome, rs: []}).rs.push(r));
   app.innerHTML = Object.entries(by).map(([k, g]) => `<div class="card race" data-r="${esc(k)}" role="button" tabindex="0">
-    <div class="row"><b>R${esc(k)} · ${esc(g.h)}</b><span class="sp"></span><span class="chev">›</span></div>
+    <div class="row"><b>R${esc(k)} · ${esc(g.h)}</b>${g.rs[0].source === "ZETURF" ? ' <span class="vs mut">hors PMU</span>' : ""}<span class="sp"></span><span class="chev">›</span></div>
     <div class="mut">${pl(g.rs.length, "course", "courses")} · ${[...new Set(g.rs.map(r => LABEL[r.discipline]))].join(", ")} · ${g.rs.reduce((a, r) => a + (r.n || 0), 0)} partants</div></div>`).join("");
   app.querySelectorAll("[data-r]").forEach(el => el.onclick = () => { state.reunion = el.dataset.r; render(); });
 }
@@ -329,7 +330,8 @@ async function reunionDetail(app, k) {
       }).join("")}</div>`;
       return `<div class="card"><div class="row"><b>C${r.course}</b><span class="sp">${esc(r.name || "")}</span><span class="mut">${hhmm(r.start_ts)}</span></div>
         <div class="mut">${dist(r.distance)} · ${LABEL[r.discipline] || ""} · ${esc(r.going || "")} · ${all.length} partants</div>
-        <div class="vsbox"><b>Notre pronostic</b>${pick}</div>${refLine}${tops}
+        ${r.source === "ZETURF" ? '<div class="vsbox warn">Course hors PMU (programme ZEturf) : pas d\'historique des chevaux chez nous, donc <b>pronostic indicatif</b> (musique, poids, corde, âge), <b>sans lignes</b> directes/indirectes ni cotes.</div>' : ""}
+        <div class="vsbox"><b>Notre pronostic${r.source === "ZETURF" ? " (indicatif)" : ""}</b>${pick}</div>${refLine}${tops}
         <table class="partants"><tr><th>N°</th><th>Cheval · jockey · musique</th><th>Cote</th><th>Conf.</th></tr>
         ${rs.map(x => `<tr class="rrow" data-id="${esc(r.race_id)}" data-num="${x.num}"><td><span class="num">${x.num}</span></td>
           <td><b>${esc(x.name)}</b>${favTag(x)} ${shoeMini(x, r.discipline)}${x.role ? ` <span class="pill ${x.role}">${x.role}</span>` : ""}<div class="mut">${esc(x.jockey || "")}</div>${vsChip(x, fl)}<div class="mut mus">${esc(x.music || "")}</div></td>

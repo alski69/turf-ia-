@@ -17,6 +17,8 @@ def connect(path=None):
 
 def _migrate(conn):
     """Migrations idempotentes des bases créées avant l'évolution du schéma."""
+    if "source" not in {r["name"] for r in conn.execute("PRAGMA table_info(races)")}:
+        conn.execute("ALTER TABLE races ADD COLUMN source TEXT")
     cols = {r["name"] for r in conn.execute("PRAGMA table_info(hist_results)")}
     if "name" not in cols:
         conn.execute("ALTER TABLE hist_results ADD COLUMN name TEXT")

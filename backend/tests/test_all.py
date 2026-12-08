@@ -375,3 +375,22 @@ def test_publish_day_keeps_previous_day_available(conn, tmp_path):
     main, prev = (json.loads((tmp_path / f"index-{x}.json").read_text()) for x in days["days"][:2])
     assert json.loads((tmp_path / "index.json").read_text())["date"] == d
     assert all((tmp_path / "races" / f"{r['race_id']}.json").exists() for r in main["races"] + prev["races"])
+
+
+def test_zeturf_parsers_and_foreign_races_flow(conn, tmp_path):
+    """Réunions hors PMU : parsing de la page, stockage, pronostic indicatif sans lignes, jamais de cotes ZEturf."""
+    from turf import export
+    from turf.collect import zeturf
+    html = (FX / "zeturf_race.html").read_text()
+    meta, runners, arrival = zeturf.parse_race(html, "2026-12-08", 10, 7)
+    assert meta["source"] == "ZETURF" and meta["discipline"] == "PLAT" and meta["distance"] == 1740 and len(runners) >= 3
+    assert all(r["odds"] is None for r in runners) and runners[0]["music"] and arrival[:2] == [3, 4]
+    assert zeturf.parse_race("<html>rien</html>", "2026-12-08", 10, 7) is None          # page inattendue : ignorée sans erreur
+    assert zeturf.zdiscipline("Haies") == "OBSTACLE" and zeturf.zdiscipline("Trot attelé") == "ATTELE" and zeturf.zdiscipline("Quarter") is None
+    db.upsert(conn, "races", meta)
+    for r in runners:
+        db.upsert(conn, "runners", r)
+    conn.commit()
+    assert export.export_day(conn, "2026-12-08", out=tmp_path, predict=False) == 1
+    race = json.loads((tmp_path / "races" / "20261208_R10_C7.json").read_text())
+    assert race["source"] == "ZETURF" and len(race["runners"]) == len(runners)

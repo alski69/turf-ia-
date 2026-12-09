@@ -26,6 +26,16 @@ SCALE = {"L": 1.5, "s": 1.0}            # avantage (longueurs / secondes) qui do
 IND_P = 0.60                            # une ligne indirecte favorable vaut 60 % au duel
 W_LINES = 0.65                          # poids des lignes face au modèle quand elles existent
 PRIOR = 0.15                            # rappel vers notre modèle dans Bradley-Terry
+CAP_L = 6.0                             # écart affiché plafonné à 6 longueurs (comme l'application principale)
+S_PER_L = 0.18                          # trot : une longueur ≈ 0,18 s (2,4 m à ~1'13 au km)
+COH_BONUS = {"ok": 0.05, "vincennes": 0.03, "équivalent": 0.0, "aucune": -0.05}
+
+
+def to_lengths(edge, unit):
+    """Écart exprimé en longueurs (le trot est mesuré en secondes, converties)."""
+    if edge is None:
+        return None
+    return round(edge / S_PER_L, 1) if unit == "s" else round(edge, 1)
 
 
 def _days(a, b):
@@ -49,19 +59,24 @@ def _rate(conn, where, args):
 
 # ------------------------------------------------------------ 1 + 2 : références et cohérence
 def references(hist, race):
+    """Contrôles de cohérence (affichés, n'excluent personne) : distance à ±300 m, même surface, hippodrome comparable
+    (le même ; à l'attelé, Vincennes compte comme référence ; sinon un autre hippodrome de même surface)."""
     disc, D, hip, tt = race["discipline"], race.get("distance") or 0, race.get("hippodrome"), race.get("track_type")
-    same = [h for h in hist if h.get("discipline") == disc and D and h.get("distance") and abs(h["distance"] - D) <= DIST_TOL
-            and (not tt or not h.get("track_type") or h["track_type"] == tt)]
+    dist = [h for h in hist if h.get("discipline") == disc and D and h.get("distance") and abs(h["distance"] - D) <= DIST_TOL]
+    same = [h for h in dist if not tt or not h.get("track_type") or h["track_type"] == tt]
     track = [h for h in same if h.get("hippodrome") == hip]
-    equiv = [h for h in same if h.get("hippodrome") != hip]
+    vinc = [h for h in same if disc == "ATTELE" and "VINCENNES" in (h.get("hippodrome") or "").upper() and h.get("hippodrome") != hip]
+    equiv = [h for h in same if h.get("hippodrome") != hip and h not in vinc]
     ok = lambda h: h.get("code", "OK") == "OK" and h.get("place")
     summ = lambda L: {"n": len(L), "top3": sum(1 for h in L if ok(h) and h["place"] <= 3), "wins": sum(1 for h in L if ok(h) and h["place"] == 1),
                       "best": min((h["place"] for h in L if ok(h)), default=None),
                       "last": None if not L else {"date": L[0]["date"], "hippodrome": L[0]["hippodrome"], "dist": L[0]["distance"],
                                                   "place": L[0].get("place"), "code": L[0].get("code") or "OK"}}
     n = len(same)
-    coherence = "ok" if track else "équivalent" if equiv else "aucune"
-    return {"has_reference": n > 0, "coherence": coherence, "same_track": summ(track), "equivalent": summ(equiv),
+    coherence = "ok" if track else "vincennes" if vinc else "équivalent" if equiv else "aucune"
+    return {"has_reference": n > 0, "coherence": coherence,
+            "checks": {"distance": bool(dist), "surface": None if not tt else bool(same), "hippodrome": coherence},
+            "same_track": summ(track), "vincennes": summ(vinc), "equivalent": summ(equiv), "distance_runs": summ(dist),
             "rate": None if not n else round(_shrunk(sum(1 for h in same if ok(h) and h["place"] <= 3), n, 0.3, 3), 3)}
 
 
@@ -103,9 +118,12 @@ def duel_lines(a, b, line_data, today):
         e = p.get("edge_a")
         e = (e if p["a"] == a else -e) if e is not None else (1.0 if p["a"] == a else -1.0) * SCALE.get(p.get("unit") or "L", 1.5)
         num += w * e / SCALE.get(p.get("unit") or "L", 1.5); den += w
+        ea = p.get("edge_a")
         ev.append({"type": "directe", "date": p["date"], "hippodrome": p["hippodrome"], "dist": p["dist"],
-                   "winner": p["a"], "edge": p.get("edge_a"), "unit": p.get("unit")})
+                   "winner": p["a"], "edge": ea, "unit": p.get("unit"),
+                   "edge_L": to_lengths(None if ea is None else (ea if p["a"] == a else -ea), p.get("unit"))})   # vu du favori
     if den:
+        ev.sort(key=lambda e: e["date"], reverse=True)
         return _sig(num / den), ev[:3]
     up = [c for c in line_data.get("chains", []) if c["a"] == a and c["x"] == b]
     down = [c for c in line_data.get("chains", []) if c["a"] == b and c["x"] == a]
@@ -156,12 +174,13 @@ def analyse(conn, race, rrows, out_runners, line_data):
         ref = references(hist.get(r["horse_key"], []), race)
         hum = human(conn, race, r)
         fav_info.append({"num": n, "name": r["name"], "odds": dict((b, a) for a, b in priced).get(n), "fav_rank": rank,
-                         "excluded": not ref["has_reference"], "reference": ref, "human": hum})
+                         "excluded": False, "warning": None if ref["has_reference"] else "aucune référence comparable",
+                         "reference": ref, "human": hum})
     # tournoi : chaque favori contre tous les autres partants (et les autres favoris)
     duels, detail, played = [], {}, set()
     for f in fav_info:
         a = f["num"]
-        bonus = f["human"]["score"] + {"ok": 0.05, "équivalent": 0.0, "aucune": -0.10}[f["reference"]["coherence"]]
+        bonus = f["human"]["score"] + COH_BONUS[f["reference"]["coherence"]]
         rec = []
         for b in sorted(by):
             if b == a or frozenset((a, b)) in played:
@@ -178,10 +197,37 @@ def analyse(conn, race, rrows, out_runners, line_data):
         f["duels_won"] = round(sum(1 for d in rec if d["p"] > 0.5), 1)
         f["duels"] = len(rec)
         f["lines"] = {"direct": sum(1 for d in rec if d["source"] == "directe"), "indirect": sum(1 for d in rec if d["source"] == "indirecte")}
+        # lignes directes : écart moyen (en longueurs, vu du favori) face à chaque adversaire croisé
+        direct = []
+        for d in rec:
+            gaps = [e["edge_L"] for e in d["evidence"] if e["type"] == "directe" and e.get("edge_L") is not None]
+            if d["source"] == "directe":
+                ahead = sum(1 for e in d["evidence"] if e["type"] == "directe" and e["winner"] == a)
+                behind = sum(1 for e in d["evidence"] if e["type"] == "directe" and e["winner"] != a)
+                g = round(sum(gaps) / len(gaps), 1) if gaps else None
+                direct.append({"vs": d["vs"], "vs_name": d["vs_name"],
+                               "gap_L": None if g is None else max(-CAP_L, min(CAP_L, g)), "capped": g is not None and abs(g) > CAP_L,
+                               "ahead": (g > 0) if g else ahead >= behind,
+                               "n": ahead + behind, "last": d["evidence"][0]})
+        indirect = [{"vs": d["vs"], "vs_name": d["vs_name"], "ahead": d["p"] > 0.5, "via": d["evidence"][0].get("via")}
+                    for d in rec if d["source"] == "indirecte"]
+        f["line_summary"] = {"direct": direct, "indirect": indirect,
+                             "beat": sum(1 for x in direct + indirect if x["ahead"]),
+                             "lost": sum(1 for x in direct + indirect if not x["ahead"])}
+        h = f["human"]["score"]
+        f["human_level"] = 1 if h > 0.03 else -1 if h < -0.03 else 0
     nums = sorted(by)
     bt = bradley_terry(nums, duels, model)
-    excluded = {f["num"] for f in fav_info if f["excluded"]}
     order = sorted(nums, key=lambda n: -bt[n])
-    top = [n for n in order if n not in excluded][:3]
-    ranking = [{"num": n, "name": by[n]["name"], "p": round(bt[n], 4), "fav": n in favs, "excluded": n in excluded} for n in order]
-    return {"source": source, "favorites": fav_info, "ranking": ranking, "top3": top, "duels": detail}
+    top = order[:3]
+    ranking = [{"num": n, "name": by[n]["name"], "p": round(bt[n], 4), "fav": n in favs, "excluded": False} for n in order]
+    pos = {n: i + 1 for i, n in enumerate(order)}
+    # case de synthèse : un résumé par favori + le podium du tournoi
+    synth = {"favorites": [{"num": f["num"], "name": f["name"], "fav_rank": f["fav_rank"], "odds": f["odds"],
+                            "distance": f["reference"]["checks"]["distance"], "surface": f["reference"]["checks"]["surface"],
+                            "hippodrome": f["reference"]["coherence"], "human": f["human_level"],
+                            "beat": f["line_summary"]["beat"], "lost": f["line_summary"]["lost"],
+                            "duels_won": f["duels_won"], "duels": f["duels"], "tournament_rank": pos[f["num"]],
+                            "p": round(bt[f["num"]], 4)} for f in fav_info],
+             "podium": [{"num": n, "name": by[n]["name"], "p": round(bt[n], 4), "fav": n in favs} for n in top]}
+    return {"source": source, "favorites": fav_info, "ranking": ranking, "top3": top, "duels": detail, "synthesis": synth}

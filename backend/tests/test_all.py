@@ -688,3 +688,27 @@ def test_expert_lines_beat_model_and_exclusion(conn):
     res["runners"][-1]["odds"] = None
     e0 = expert.analyse(conn, race, rrows, res["runners"], {})
     assert e0["source"] == "model" and [f["num"] for f in e0["favorites"]] == [d["num"] for d in sorted(res["runners"], key=lambda d: d["rank"])][:3]
+
+
+def test_expert_vincennes_lengths_and_synthesis(conn):
+    race = {"discipline": "ATTELE", "distance": 2700, "hippodrome": "ENGHIEN", "track_type": None}
+    h = [{"discipline": "ATTELE", "distance": 2850, "hippodrome": "VINCENNES", "place": 1, "code": "OK", "date": "2026-05-01"}]
+    r = expert.references(h, race)
+    assert r["coherence"] == "vincennes" and r["checks"]["distance"] and r["checks"]["surface"] is None
+    assert expert.to_lengths(0.36, "s") == 2.0 and expert.to_lengths(-1.25, "L") == -1.2
+    # écart vu du favori : il a fini derrière de 0,54 s -> -3 longueurs
+    _, ev = expert.duel_lines(1, 2, {"pairs": [{"a": 2, "b": 1, "edge_a": 0.54, "unit": "s", "date": "2026-05-01", "hippodrome": "X", "dist": 2700}]}, "2026-06-01")
+    assert ev[0]["edge_L"] == -3.0
+    synthetic.simulate(conn, "ATTELE", days=10, races_per_day=3, predict_from=999, start="2026-11-01")
+    rid = conn.execute("SELECT race_id FROM races ORDER BY date DESC, course LIMIT 1").fetchone()[0]
+    res = engine.analyse_race(conn, rid, store=False, use_gbm=False)
+    from turf.features import race_inputs
+    race, rrows = race_inputs(conn, rid)
+    res["runners"][0]["odds"] = 1.5                                   # un seul grand favori
+    for d in res["runners"][1:]:
+        d["odds"] = None
+    e = expert.analyse(conn, race, rrows, res["runners"], {})
+    sy = e["synthesis"]
+    assert len(sy["favorites"]) == 1 and sy["favorites"][0]["num"] == res["runners"][0]["num"]
+    assert len(sy["podium"]) == 3 and {"distance", "surface", "hippodrome", "human", "beat", "lost", "tournament_rank"} <= set(sy["favorites"][0])
+    assert not any(f["excluded"] for f in e["favorites"])            # contrôle affiché, plus d'exclusion

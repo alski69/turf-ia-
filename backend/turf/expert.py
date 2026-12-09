@@ -137,12 +137,16 @@ def bradley_terry(nums, duels, prior, iters=200):
 
 
 def analyse(conn, race, rrows, out_runners, line_data):
-    priced = sorted((d["odds"], d["num"]) for d in out_runners if d.get("odds"))
-    if len(priced) < 3:
-        return None                                             # méthode fondée sur les 3 favoris du marché
     by = {r["num"]: r for r in rrows}
+    if len(by) < 2:
+        return None
+    priced = sorted((d["odds"], d["num"]) for d in out_runners if d.get("odds") and d["num"] in by)
     model = {d["num"]: d["p_win"] for d in out_runners}
-    favs = [n for _, n in priced[:3]]
+    # favoris : les cotes les plus basses (1, 2 ou 3 selon ce qui est coté) ; sans aucune cote, nos 3 premiers
+    if priced:
+        source, favs = "market", [n for _, n in priced[:3]]
+    else:
+        source, favs = "model", [d["num"] for d in sorted(out_runners, key=lambda d: d["rank"]) if d["num"] in by][:3]
     hist = _history(conn, [by[n]["horse_key"] for n in favs if n in by], race["date"])
     fav_info = []
     for rank, n in enumerate(favs, 1):
@@ -151,7 +155,7 @@ def analyse(conn, race, rrows, out_runners, line_data):
             continue
         ref = references(hist.get(r["horse_key"], []), race)
         hum = human(conn, race, r)
-        fav_info.append({"num": n, "name": r["name"], "odds": dict((b, a) for a, b in priced)[n], "fav_rank": rank,
+        fav_info.append({"num": n, "name": r["name"], "odds": dict((b, a) for a, b in priced).get(n), "fav_rank": rank,
                          "excluded": not ref["has_reference"], "reference": ref, "human": hum})
     # tournoi : chaque favori contre tous les autres partants (et les autres favoris)
     duels, detail, played = [], {}, set()
@@ -180,4 +184,4 @@ def analyse(conn, race, rrows, out_runners, line_data):
     order = sorted(nums, key=lambda n: -bt[n])
     top = [n for n in order if n not in excluded][:3]
     ranking = [{"num": n, "name": by[n]["name"], "p": round(bt[n], 4), "fav": n in favs, "excluded": n in excluded} for n in order]
-    return {"favorites": fav_info, "ranking": ranking, "top3": top, "duels": detail}
+    return {"source": source, "favorites": fav_info, "ranking": ranking, "top3": top, "duels": detail}

@@ -678,6 +678,13 @@ def test_expert_lines_beat_model_and_exclusion(conn):
     a, b = e["favorites"][0]["num"], e["favorites"][1]["num"]
     pl, ev = expert.duel_lines(b, a, {"pairs": [{"a": b, "b": a, "edge_a": 3.0, "unit": "L", "date": race["date"], "hippodrome": "X", "dist": 1600}]}, race["date"])
     assert pl > 0.85 and ev[0]["type"] == "directe"
+    # un seul cheval coté : la méthode s'applique avec ce seul favori
     for d in res["runners"]:
         d["odds"] = None
-    assert expert.analyse(conn, race, rrows, res["runners"], {}) is None         # pas de cotes : pas de méthode
+    res["runners"][-1]["odds"] = 1.8
+    e1 = expert.analyse(conn, race, rrows, res["runners"], {})
+    assert e1["source"] == "market" and [f["num"] for f in e1["favorites"]] == [res["runners"][-1]["num"]] and len(e1["top3"]) == 3
+    # aucune cote : nos 3 premiers servent de favoris
+    res["runners"][-1]["odds"] = None
+    e0 = expert.analyse(conn, race, rrows, res["runners"], {})
+    assert e0["source"] == "model" and [f["num"] for f in e0["favorites"]] == [d["num"] for d in sorted(res["runners"], key=lambda d: d["rank"])][:3]

@@ -216,13 +216,14 @@ function expertBlock(r, full) {
   const favs = e.favorites.map(f => {
     const c = {ok: ["ok", "même hippodrome"], "équivalent": ["fav", "piste équivalente"], aucune: ["ko", "aucune référence"]}[f.reference.coherence];
     const ref = f.reference.same_track.n ? f.reference.same_track : f.reference.equivalent;
-    let h = `<div class="pk">${f.fav_rank}ᵉ fav. <span class="num">${f.num}</span> <b>${esc(f.name)}</b> <span class="cote">${cote(f.odds)}</span> <span class="vs ${c[0]}">${c[1]}</span>${f.excluded ? ' <span class="vs ko">exclu du top</span>' : ""}`;
+    let h = `<div class="pk">${e.source === "model" ? `notre ${f.fav_rank}ᵉ` : `${f.fav_rank}ᵉ fav.`} <span class="num">${f.num}</span> <b>${esc(f.name)}</b>${f.odds ? ` <span class="cote">${cote(f.odds)}</span>` : ""} <span class="vs ${c[0]}">${c[1]}</span>${f.excluded ? ' <span class="vs ko">exclu du top</span>' : ""}`;
     if (full) h += `<div class="mut">Références (±300 m) : ${rt(ref)}${ref.best ? ` · meilleure place ${ordn(ref.best)}` : ""}</div>
       <div class="mut">Avec ${esc(f.human.jockey || "?")} : ${rt(f.human.tandem)} · avec ${esc(f.human.trainer || "?")} : ${rt(f.human.horse_trainer)} · duo jockey/entraîneur (12 mois) : ${rt(f.human.jockey_trainer)}${f.human.habit != null ? ` (${Math.round(100 * f.human.habit)}% des montes de l'écurie)` : ""} · jockey 90 j : ${rt(f.human.jockey90)}</div>
       <div class="mut">Tournoi : ${f.duels_won}/${f.duels} duels gagnés · ${f.lines.direct} par ligne directe, ${f.lines.indirect} indirecte, le reste d'après notre modèle</div>`;
     return h + "</div>";
   }).join("");
-  let html = `<div class="vsbox exp"><b>🏇 Méthode experte <span class="mut">(3 favoris + tournoi)</span></b>${top}<div style="margin-top:4px">${favs}</div>`;
+  const src = e.source === "model" ? "pas de cotes : nos 3 premiers servent de favoris" : e.favorites.length < 3 ? `${e.favorites.length} favori${e.favorites.length > 1 ? "s" : ""} coté${e.favorites.length > 1 ? "s" : ""}` : "3 favoris";
+  let html = `<div class="vsbox exp"><b>🏇 Méthode experte <span class="mut">(${src} + tournoi)</span></b>${top}<div style="margin-top:4px">${favs}</div>`;
   if (full) html += `<details><summary>Classement complet du tournoi</summary>${e.ranking.map(x => `<div class="mut"><span class="num">${x.num}</span> ${esc(x.name)} · ${pct(x.p)}${x.excluded ? " · exclu du top" : ""}</div>`).join("")}</details>
     <div class="mut" style="margin-top:4px">Bloc séparé : notre pronostic n'est pas modifié. Réglages fixés à la main, mesurés par backtest.</div>`;
   return html + "</div>";

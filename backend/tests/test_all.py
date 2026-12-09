@@ -562,3 +562,72 @@ def test_zoneturf_store_fills_missing_margin(conn):
           "going": None, "track_type": None, "field_size": 8, "prize": None}
     zoneturf.store(conn, hr, [{"horse_key": "A", "name": "A", "place": 4, "code": "OK", "weight": None, "rk": None, "margin": 4.5}])
     assert conn.execute("SELECT margin FROM hist_results WHERE horse_key='A'").fetchone()[0] == 4.5
+
+
+# ------------------------------------------------------------------ détection d'opportunités (bloc isolé)
+from turf import opportunity
+
+
+def test_cross_compare_common_opponents_plat(conn):
+    # C bat O1 de 2 L et O2 de 3 L ; F bat O1 de 0,5 L et O2 de 1 L (mêmes poids) => C meilleur d'environ 1,75 L
+    _hist(conn, "c1", "2026-05-01", "PLAT", 1600, [("C", 1, 57, None, 0.0), ("O1", 2, 57, None, 2.0)])
+    _hist(conn, "c2", "2026-04-01", "PLAT", 1600, [("C", 1, 57, None, 0.0), ("O2", 2, 57, None, 3.0)])
+    _hist(conn, "f1", "2026-05-10", "PLAT", 1600, [("F", 1, 57, None, 0.0), ("O1", 2, 57, None, 0.5)])
+    _hist(conn, "f2", "2026-04-10", "PLAT", 1600, [("F", 1, 57, None, 0.0), ("O2", 2, 57, None, 1.0)])
+    race = {"race_id": "r", "date": "2026-06-01", "discipline": "PLAT", "distance": 1600}
+    rr = [{"num": 1, "horse_key": "F", "name": "F", "weight": 57}, {"num": 2, "horse_key": "C", "name": "C", "weight": 57}]
+    c = opportunity.cross_compare(conn, race, rr, 1, [2])["2"]
+    assert c["n_common"] == 2 and c["verdict"] == "SUPERIEUR" and 1.2 < c["score"] < 2.3
+    # 4 kg de plus aujourd'hui pour C : l'avantage fond
+    rr[1]["weight"] = 61
+    c2 = opportunity.cross_compare(conn, race, rr, 1, [2])["2"]
+    assert c2["score"] == pytest.approx(c["score"] - 4 / lines.kg_per_length(1600), abs=0.01)
+
+
+def test_cross_compare_trot_recul_and_insufficient(conn):
+    _hist(conn, "a", "2026-05-01", "ATTELE", 2700, [("C", 1, None, 72.0, None), ("O", 2, None, 73.0, None)])
+    _hist(conn, "b", "2026-05-05", "ATTELE", 2700, [("F", 1, None, 72.5, None), ("O", 2, None, 73.0, None)])
+    race = {"race_id": "r", "date": "2026-06-01", "discipline": "ATTELE", "distance": 2700}
+    rr = [{"num": 1, "horse_key": "F", "name": "F", "extra_dist": 0}, {"num": 2, "horse_key": "C", "name": "C", "extra_dist": 25}]
+    c = opportunity.cross_compare(conn, race, rr, 1, [2])["2"]
+    assert c["n_common"] == 1 and c["verdict"] == "INSUFFISANT"          # un seul adversaire commun : pas de verdict
+    assert c["score"] == pytest.approx(0.5 - 25 * 75 / 2700, abs=0.01)    # +0,5 s/km moins le recul de 25 m
+
+
+def test_triggers_deferre_and_driver_change(conn):
+    for i, (shoes, jk, pos) in enumerate([("D4", "J1", 1), ("D4", "J1", 2), ("FERRE", "J1", 8), ("FERRE", "J2", 9)]):
+        rid = f"p{i}"
+        _mk_race(conn, rid, "ATTELE", 2700, date=f"2026-0{i + 1}-10")
+        conn.execute("INSERT INTO runners(race_id,num,horse_key,name,shoes,jockey,finish_pos) VALUES(?,?,?,?,?,?,?)", (rid, 1, "H", "H", shoes, jk, pos))
+    race = {"race_id": "t", "date": "2026-06-01", "discipline": "ATTELE", "hippodrome": "X"}
+    tr = opportunity.triggers(conn, race, [{"num": 1, "horse_key": "H", "name": "H", "shoes": "D4", "jockey": "J1"}])["1"]
+    f = next(t for t in tr if t["type"] == "FERRURE")
+    j = next(t for t in tr if t["type"] == "JOCKEY")
+    assert f["kind"] == "DEFERRE" and f["sign"] == 1 and f["n_same"] == 2 and f["top3_same"] == 2
+    assert j["from"] == "J2" and j["to"] == "J1" and j["sign"] == 1 and j["tandem"]["n"] == 3
+
+
+def test_opportunities_never_change_the_forecast(conn, tmp_path, monkeypatch):
+    synthetic.simulate(conn, "PLAT", days=15, races_per_day=3, predict_from=999, start="2026-11-01")
+    d = conn.execute("SELECT MAX(date) FROM races").fetchone()[0]
+    export.export_day(conn, d, out=tmp_path / "a", predict=False)
+    monkeypatch.setattr(opportunity, "analyse", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("boom")))
+    export.export_day(conn, d, out=tmp_path / "b", predict=False)          # une panne du bloc ne bloque pas la publication
+    ia = json.loads((tmp_path / "a" / "index.json").read_text())
+    for rr in ia["races"]:
+        ra = json.loads((tmp_path / "a" / "races" / f"{rr['race_id']}.json").read_text())
+        rb = json.loads((tmp_path / "b" / "races" / f"{rr['race_id']}.json").read_text())
+        key = lambda r: [(x["num"], round(x["p_win"], 9), x["rank"], x["role"]) for x in r["runners"]]
+        assert key(ra) == key(rb)                                          # mêmes probabilités, rang et rôles
+        assert rb["opportunities"] == {"error": "boom"}
+        o = ra["opportunities"]
+        assert 0 <= o["vulnerability"]["index"] <= 100 and o["vulnerability"]["level"] in ("solide", "à surveiller", "vulnérable")
+        assert o["profile"]["level"] in ("faible", "moyen", "élevé") and len(o["opportunities"]) <= 3
+        assert rr["vuln"] == o["vulnerability"]["index"]
+
+
+def test_value_adj_shrinks_with_risk():
+    assert opportunity.value_adj(None, 0.5, 1.0) is None
+    assert opportunity.value_adj(1.6, 0.0, 1.0) == pytest.approx(1.6)
+    assert opportunity.value_adj(1.6, 1.0, 1.0) == pytest.approx(1.3)
+    assert opportunity.value_adj(1.6, 0.0, 1.2) == pytest.approx(1.92)

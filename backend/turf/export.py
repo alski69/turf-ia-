@@ -1,7 +1,7 @@
 """Export JSON statique consommé par la PWA (hébergée gratuitement sur GitHub Pages)."""
 from __future__ import annotations
 import json, pathlib, datetime as dt
-from . import db, engine, config, music
+from . import db, engine, config, music, opportunity
 from .features import trainer_context, race_inputs
 
 
@@ -137,6 +137,11 @@ def export_day(conn, date_iso, out=None, predict=True, main=True):
                          "ref_odds": fav["odds"] if fav else None, **fl}
             for d in res["runners"]:
                 d["vs_fav"] = "REF" if d["num"] == ref_num else (fl["by_num"].get(str(d["num"])) or {}).get("status")
+        # détection d'opportunités : bloc isolé, en lecture seule (n'altère ni probabilités, ni classement, ni rôles)
+        try:
+            opp = opportunity.analyse(conn, race, rrows, res["runners"], fav_lines)
+        except Exception as e:                                    # jamais bloquant pour la publication
+            opp = {"error": str(e)}
         meta = {k: race[k] for k in ("race_id", "date", "reunion", "course", "hippodrome", "name", "discipline", "distance",
                                     "track_type", "going", "corde", "start_mode", "prize", "start_ts", "status", "source")}
         meta["weather"] = json.loads(race["weather_json"]) if race.get("weather_json") else None
@@ -144,13 +149,14 @@ def export_day(conn, date_iso, out=None, predict=True, main=True):
         meta["favorite"] = fav
         meta["odds_count"] = len(priced)
         _write(out / "races" / f"{rid}.json", {**meta, "runners": res["runners"], "lines_by_horse": lines_by_horse,
-                                                "fav_lines": fav_lines,
+                                                "fav_lines": fav_lines, "opportunities": opp,
                                                 "lines": [],           # compat. anciennes versions de l'app (ne plus l'utiliser)
                                                 "model": res["model"]})
         top = res["runners"][:3]
         summary.append({**meta, "n": n, "picks": [{"num": t["num"], "name": t["name"], "role": t["role"],
                          "confidence": round(t["confidence"], 1),
                          "odds": info.get(t["num"], {}).get("odds")} for t in top],
+                        "vuln": (opp or {}).get("vulnerability", {}).get("index") if isinstance(opp, dict) else None,
                         "winner": next((d["num"] for d in res["runners"] if d["finish_pos"] == 1), None)})
     if summary:
         idx = {"date": date_iso, "generated": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"), "races": summary}

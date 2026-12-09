@@ -206,6 +206,44 @@ function chainLine(c, mine) {
 }
 
 // ------------------------------------------------------------------ vue course
+// ------------------------------------------------------------------ opportunités (bloc expérimental, lecture seule)
+const SHOE_TXT = {FERRE: "ferré", DA: "déferré antérieurs", DP: "déferré postérieurs", D4: "déferré des 4"};
+const VERD = {SUPERIEUR: ["ok", "meilleur"], INFERIEUR: ["ko", "moins bon"], EQUIVALENT: ["mut", "équivalent"], INSUFFISANT: ["mut", "trop peu de données"]};
+function trigTxt(t) {
+  const st = t.sign > 0 ? '<span class="ok">▲</span>' : t.sign < 0 ? '<span class="ko">▼</span>' : '<span class="mut">●</span>';
+  if (t.type === "FERRURE") {
+    const k = {PREMIER_DEFERRE: "1er déferrage", DEFERRE: "déferré", REFERRE: "referré"}[t.kind] || "ferrure modifiée";
+    return `${st} ${k} (${esc(SHOE_TXT[t.from] || t.from)} → ${esc(SHOE_TXT[t.to] || t.to)}) · avec cette ferrure : ${t.top3_same}/${t.n_same} dans les 3, autrement : ${t.top3_other}/${t.n_other}`;
+  }
+  return `${st} nouveau ${esc(t.who)} : ${esc(t.to)} (avant ${esc(t.from)}) · ensemble : ${t.tandem.top3}/${t.tandem.n} dans les 3 · forme 90 j : ${t.form90.top3}/${t.form90.n}`;
+}
+function oppBlock(r, full) {
+  const o = r.opportunities;
+  if (!o || o.error || !o.vulnerability) return "";
+  const v = o.vulnerability, cls = v.level === "vulnérable" ? "ko" : v.level === "solide" ? "ok" : "fav";
+  const nm = n => { const x = (r.runners || []).find(h => h.num === n); return x ? esc(x.name) : ""; };
+  const opps = (o.opportunities || []).map(p => `<div class="pk"><span class="num">${p.num}</span> <b>${esc(p.name)}</b>${p.odds ? ` <span class="cote">${cote(p.odds)}</span>` : ""}${p.value_adj ? ` <span class="mut">valeur ${p.value_adj.toFixed(2)}</span>` : ""}
+      <div class="mut">${p.reasons.map(esc).join(" · ")}</div></div>`).join("");
+  let html = `<div class="vsbox opp"><b>🎯 Opportunités <span class="mut">(expérimental)</span></b>
+    <div>${o.ref.kind === "market" ? "Favori" : "Notre n°1"} <span class="num">${o.ref.num}</span> <b>${esc(o.ref.name || "")}</b> : <span class="vs ${cls}">${esc(v.level)} · ${v.index}/100</span></div>
+    ${v.reasons.length ? `<div class="mut">${v.reasons.map(esc).join(" · ")}</div>` : ""}
+    <div class="mut">Course : risque ${esc(o.profile.level)}${Object.keys(o.profile.parts || {}).length ? " (" + Object.keys(o.profile.parts).map(k => k.replace("_", " ")).join(", ") + ")" : ""}</div>
+    ${opps || `<div class="mut">${v.index < 35 ? "Favori solide : pas d'opportunité signalée." : "Aucun poursuivant ne réunit assez de signaux et de valeur."}</div>`}`;
+  if (full) {
+    const cr = Object.values(o.cross || {}).filter(c => c.n_common > 0);
+    html += cr.length ? `<details><summary>Comparaison par adversaires communs</summary>${cr.map(c => {
+      const [k, t] = VERD[c.verdict] || ["mut", c.verdict];
+      return `<div class="pk"><span class="num">${c.num}</span> <b>${esc(c.name)}</b> <span class="vs ${k}">${t}</span>
+        <span class="mut">${c.score > 0 ? "+" : ""}${c.score} ${esc(c.unit)} vs fav. · ${c.n_common} adversaire(s) commun(s)${c.estimated_share > 0 ? " · en partie estimé" : ""}</span>
+        ${(c.examples || []).map(e => `<div class="mut">• ${esc(e.opp)} : ${e.delta > 0 ? "+" : ""}${e.delta} ${esc(c.unit)} (${esc(e.c_race.date)} ${esc(e.c_race.hippodrome || "")} / fav. ${esc(e.f_race.date)} ${esc(e.f_race.hippodrome || "")})</div>`).join("")}</div>`;
+    }).join("")}</details>` : "";
+    const tg = Object.entries(o.triggers || {}).map(([n, ts]) => [n, ts.filter(t => t.sign !== 0)]).filter(([, ts]) => ts.length);
+    html += tg.length ? `<details><summary>Changements de ferrure / ${r.discipline === "ATTELE" ? "driver" : "jockey"}</summary>${tg.map(([n, ts]) =>
+      `<div class="pk"><span class="num">${n}</span> <b>${nm(Number(n))}</b>${ts.map(t => `<div class="mut">${trigTxt(t)}</div>`).join("")}</div>`).join("")}</details>` : "";
+    html += `<div class="mut" style="margin-top:4px">Lecture seule : ce bloc ne change ni nos probabilités ni notre pronostic. Pondérations fixées à la main, pas encore vérifiées sur les résultats.</div>`;
+  }
+  return html + "</div>";
+}
 async function detail(id) {
   try { await detailImpl(id); } catch (e) { showError(e, () => detail(id)); }
 }
@@ -221,7 +259,7 @@ async function detailImpl(id) {
     <div class="card"><div class="big">${esc(r.name || id)}</div>
       <div class="mut">${esc(r.hippodrome)} · ${dist(r.distance)} · ${LABEL[r.discipline] || ""} · ${esc(r.going || "")} ${r.start_mode && r.start_mode !== "NA" ? "· " + esc(r.start_mode.toLowerCase()) : ""}</div>
       <div class="mut">Modèle ${esc(r.model && r.model.version)} · mélange GBM ${Math.round(((r.model && r.model.gbm_alpha) || 0) * 100)}%</div>
-      <div class="mut">Touchez un cheval pour voir sa musique, son entraîneur et ses lignes.</div></div>` +
+      <div class="mut">Touchez un cheval pour voir sa musique, son entraîneur et ses lignes.</div></div>` + (oppBlock(r, true) ? `<div class="card">${oppBlock(r, true)}</div>` : "") +
     runners.map(x => `<div class="card runner" data-num="${x.num}" role="button" tabindex="0">
       <div class="row"><span class="num">${x.num}</span><b class="sp">${esc(x.name)}</b> ${shoeMini(x, r.discipline)}
         ${x.role ? `<span class="pill ${x.role}">${x.role}</span>` : ""}
@@ -391,7 +429,7 @@ async function reunionDetail(app, k) {
         <div class="mut">${dist(r.distance)} · ${LABEL[r.discipline] || ""} · ${esc(r.going || "")} · ${all.length} partants</div>
         ${r.source === "ZETURF" ? '<div class="vsbox warn">Course hors PMU (programme ZEturf) : <b>pronostic indicatif</b> (musique, poids, corde, âge, et lignes quand les chevaux se sont déjà croisés dans nos arrivées recueillies). Historique encore court : « Aucune ligne » signifie ici qu\'on ne les a pas vus ensemble. Pas de cotes.</div>' : ""}
         ${arrBlock}
-        <div class="vsbox"><b>Notre pronostic${r.source === "ZETURF" ? " (indicatif)" : ""}</b>${pick}</div>${refLine}${tops}
+        <div class="vsbox"><b>Notre pronostic${r.source === "ZETURF" ? " (indicatif)" : ""}</b>${pick}</div>${refLine}${tops}${oppBlock(r, false)}
         <table class="partants"><tr><th>N°</th><th>Cheval · jockey · musique</th><th>Cote</th><th>Conf.</th></tr>
         ${rs.map(x => `<tr class="rrow" data-id="${esc(r.race_id)}" data-num="${x.num}"><td><span class="num">${x.num}</span></td>
           <td><b>${esc(x.name)}</b>${favTag(x)} ${shoeMini(x, r.discipline)}${x.role ? ` <span class="pill ${x.role}">${x.role}</span>` : ""}<div class="mut">${esc(x.jockey || "")}</div>${vsChip(x, fl)}<div class="mut mus">${esc(x.music || "")}</div></td>

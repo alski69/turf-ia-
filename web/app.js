@@ -206,6 +206,27 @@ function chainLine(c, mine) {
 }
 
 // ------------------------------------------------------------------ vue course
+// ------------------------------------------------------------------ méthode experte (bloc séparé, lecture seule)
+const rt = x => x && x.n ? `${x.top3}/${x.n} dans les 3` : "jamais";
+function expertBlock(r, full) {
+  const e = r.expert;
+  if (!e || e.error || !e.ranking) return "";
+  const byNum = Object.fromEntries(e.ranking.map(x => [x.num, x]));
+  const top = e.top3.map((n, i) => { const x = byNum[n]; return `<div class="pk"><span class="mut">${i + 1}.</span> <span class="num">${n}</span> <b>${esc(x.name)}</b> <span class="mut">${pct(x.p)}</span>${x.fav ? ' <span class="mut">fav.</span>' : ""}</div>`; }).join("");
+  const favs = e.favorites.map(f => {
+    const c = {ok: ["ok", "même hippodrome"], "équivalent": ["fav", "piste équivalente"], aucune: ["ko", "aucune référence"]}[f.reference.coherence];
+    const ref = f.reference.same_track.n ? f.reference.same_track : f.reference.equivalent;
+    let h = `<div class="pk">${f.fav_rank}ᵉ fav. <span class="num">${f.num}</span> <b>${esc(f.name)}</b> <span class="cote">${cote(f.odds)}</span> <span class="vs ${c[0]}">${c[1]}</span>${f.excluded ? ' <span class="vs ko">exclu du top</span>' : ""}`;
+    if (full) h += `<div class="mut">Références (±300 m) : ${rt(ref)}${ref.best ? ` · meilleure place ${ordn(ref.best)}` : ""}</div>
+      <div class="mut">Avec ${esc(f.human.jockey || "?")} : ${rt(f.human.tandem)} · avec ${esc(f.human.trainer || "?")} : ${rt(f.human.horse_trainer)} · duo jockey/entraîneur (12 mois) : ${rt(f.human.jockey_trainer)}${f.human.habit != null ? ` (${Math.round(100 * f.human.habit)}% des montes de l'écurie)` : ""} · jockey 90 j : ${rt(f.human.jockey90)}</div>
+      <div class="mut">Tournoi : ${f.duels_won}/${f.duels} duels gagnés · ${f.lines.direct} par ligne directe, ${f.lines.indirect} indirecte, le reste d'après notre modèle</div>`;
+    return h + "</div>";
+  }).join("");
+  let html = `<div class="vsbox exp"><b>🏇 Méthode experte <span class="mut">(3 favoris + tournoi)</span></b>${top}<div style="margin-top:4px">${favs}</div>`;
+  if (full) html += `<details><summary>Classement complet du tournoi</summary>${e.ranking.map(x => `<div class="mut"><span class="num">${x.num}</span> ${esc(x.name)} · ${pct(x.p)}${x.excluded ? " · exclu du top" : ""}</div>`).join("")}</details>
+    <div class="mut" style="margin-top:4px">Bloc séparé : notre pronostic n'est pas modifié. Réglages fixés à la main, mesurés par backtest.</div>`;
+  return html + "</div>";
+}
 // ------------------------------------------------------------------ opportunités (bloc expérimental, lecture seule)
 const SHOE_TXT = {FERRE: "ferré", DA: "déferré antérieurs", DP: "déferré postérieurs", D4: "déferré des 4"};
 const VERD = {SUPERIEUR: ["ok", "meilleur"], INFERIEUR: ["ko", "moins bon"], EQUIVALENT: ["mut", "équivalent"], INSUFFISANT: ["mut", "trop peu de données"]};
@@ -259,7 +280,7 @@ async function detailImpl(id) {
     <div class="card"><div class="big">${esc(r.name || id)}</div>
       <div class="mut">${esc(r.hippodrome)} · ${dist(r.distance)} · ${LABEL[r.discipline] || ""} · ${esc(r.going || "")} ${r.start_mode && r.start_mode !== "NA" ? "· " + esc(r.start_mode.toLowerCase()) : ""}</div>
       <div class="mut">Modèle ${esc(r.model && r.model.version)} · mélange GBM ${Math.round(((r.model && r.model.gbm_alpha) || 0) * 100)}%</div>
-      <div class="mut">Touchez un cheval pour voir sa musique, son entraîneur et ses lignes.</div></div>` + (oppBlock(r, true) ? `<div class="card">${oppBlock(r, true)}</div>` : "") +
+      <div class="mut">Touchez un cheval pour voir sa musique, son entraîneur et ses lignes.</div></div>` + (expertBlock(r, true) ? `<div class="card">${expertBlock(r, true)}</div>` : "") + (oppBlock(r, true) ? `<div class="card">${oppBlock(r, true)}</div>` : "") +
     runners.map(x => `<div class="card runner" data-num="${x.num}" role="button" tabindex="0">
       <div class="row"><span class="num">${x.num}</span><b class="sp">${esc(x.name)}</b> ${shoeMini(x, r.discipline)}
         ${x.role ? `<span class="pill ${x.role}">${x.role}</span>` : ""}
@@ -429,7 +450,7 @@ async function reunionDetail(app, k) {
         <div class="mut">${dist(r.distance)} · ${LABEL[r.discipline] || ""} · ${esc(r.going || "")} · ${all.length} partants</div>
         ${r.source === "ZETURF" ? '<div class="vsbox warn">Course hors PMU (programme ZEturf) : <b>pronostic indicatif</b> (musique, poids, corde, âge, et lignes quand les chevaux se sont déjà croisés dans nos arrivées recueillies). Historique encore court : « Aucune ligne » signifie ici qu\'on ne les a pas vus ensemble. Pas de cotes.</div>' : ""}
         ${arrBlock}
-        <div class="vsbox"><b>Notre pronostic${r.source === "ZETURF" ? " (indicatif)" : ""}</b>${pick}</div>${refLine}${tops}${oppBlock(r, false)}
+        <div class="vsbox"><b>Notre pronostic${r.source === "ZETURF" ? " (indicatif)" : ""}</b>${pick}</div>${refLine}${tops}${expertBlock(r, false)}${oppBlock(r, false)}
         <table class="partants"><tr><th>N°</th><th>Cheval · jockey · musique</th><th>Cote</th><th>Conf.</th></tr>
         ${rs.map(x => `<tr class="rrow" data-id="${esc(r.race_id)}" data-num="${x.num}"><td><span class="num">${x.num}</span></td>
           <td><b>${esc(x.name)}</b>${favTag(x)} ${shoeMini(x, r.discipline)}${x.role ? ` <span class="pill ${x.role}">${x.role}</span>` : ""}<div class="mut">${esc(x.jockey || "")}</div>${vsChip(x, fl)}<div class="mut mus">${esc(x.music || "")}</div></td>

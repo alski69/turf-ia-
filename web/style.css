@@ -66,3 +66,4 @@ main .card{overflow:hidden}
 .vsbox.warn{background:#fff3cd;color:#5c4400;font-size:.88em}
 .vsbox.arr{background:#1f7a4d14;border-left:3px solid var(--ok,#1f7a4d)}
 .vsbox.opp{background:#3b5bdb12;border-left:3px solid #3b5bdb}.vsbox.opp details{margin-top:6px}.vsbox.opp summary{cursor:pointer;font-weight:600}
+.vsbox.exp{background:#e8590c12;border-left:3px solid #e8590c}.vsbox.exp details{margin-top:6px}.vsbox.exp summary{cursor:pointer;font-weight:600}

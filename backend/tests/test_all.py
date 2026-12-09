@@ -639,3 +639,45 @@ def test_vulnerability_with_partial_odds():
     out = [{"num": i, "p_win": p, "rank": i, "odds": (3.0 if i == 2 else None)} for i, p in ((1, 0.4), (2, 0.3), (3, 0.2), (4, 0.1))]
     c, mk = opportunity._market_component(2, out, True)
     assert "p_market" not in mk and 0 <= c <= 1
+
+
+# ------------------------------------------------------------------ méthode experte (3 favoris + tournoi)
+from turf import expert
+
+
+def test_expert_reference_and_coherence():
+    race = {"discipline": "PLAT", "distance": 1600, "hippodrome": "LONGCHAMP", "track_type": "HERBE"}
+    h = [{"discipline": "PLAT", "distance": 1800, "hippodrome": "CHANTILLY", "track_type": "HERBE", "place": 2, "code": "OK", "date": "2026-05-01"},
+         {"discipline": "PLAT", "distance": 2400, "hippodrome": "LONGCHAMP", "track_type": "HERBE", "place": 1, "code": "OK", "date": "2026-04-01"}]
+    r = expert.references(h, race)
+    assert r["has_reference"] and r["coherence"] == "équivalent" and r["equivalent"]["top3"] == 1   # 2400 m : hors ±300 m
+    h[0]["track_type"] = "PSF"                                       # autre type de piste : plus une référence
+    assert not expert.references(h, race)["has_reference"]
+
+
+def test_bradley_terry_follows_duels():
+    prior = {1: 0.25, 2: 0.25, 3: 0.25, 4: 0.25}
+    duels = [(1, 2, 0.9), (1, 3, 0.9), (1, 4, 0.9), (2, 3, 0.5), (2, 4, 0.5)]
+    p = expert.bradley_terry([1, 2, 3, 4], duels, prior)
+    assert abs(sum(p.values()) - 1) < 1e-6 and max(p, key=p.get) == 1
+
+
+def test_expert_lines_beat_model_and_exclusion(conn):
+    synthetic.simulate(conn, "PLAT", days=12, races_per_day=3, predict_from=999, start="2026-11-01")
+    rid = conn.execute("SELECT race_id FROM races ORDER BY date DESC, course LIMIT 1").fetchone()[0]
+    res = engine.analyse_race(conn, rid, store=False, use_gbm=False)
+    from turf.features import race_inputs
+    race, rrows = race_inputs(conn, rid)
+    for i, d in enumerate(sorted(res["runners"], key=lambda d: d["num"])):
+        d["odds"] = 2.0 + i
+    e = expert.analyse(conn, race, rrows, res["runners"], {"pairs": [], "chains": []})
+    assert [f["num"] for f in e["favorites"]] == sorted(d["num"] for d in res["runners"])[:3]
+    assert len(e["top3"]) == 3 and abs(sum(x["p"] for x in e["ranking"]) - 1) < 1e-3
+    assert not set(e["top3"]) & {f["num"] for f in e["favorites"] if f["excluded"]}
+    # une ligne directe nette donne l'avantage au duel
+    a, b = e["favorites"][0]["num"], e["favorites"][1]["num"]
+    pl, ev = expert.duel_lines(b, a, {"pairs": [{"a": b, "b": a, "edge_a": 3.0, "unit": "L", "date": race["date"], "hippodrome": "X", "dist": 1600}]}, race["date"])
+    assert pl > 0.85 and ev[0]["type"] == "directe"
+    for d in res["runners"]:
+        d["odds"] = None
+    assert expert.analyse(conn, race, rrows, res["runners"], {}) is None         # pas de cotes : pas de méthode

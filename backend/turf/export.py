@@ -1,7 +1,7 @@
 """Export JSON statique consommé par la PWA (hébergée gratuitement sur GitHub Pages)."""
 from __future__ import annotations
 import json, pathlib, datetime as dt
-from . import db, engine, config, music, opportunity
+from . import db, engine, config, music, opportunity, expert
 from .features import trainer_context, race_inputs
 
 
@@ -142,6 +142,10 @@ def export_day(conn, date_iso, out=None, predict=True, main=True):
             opp = opportunity.analyse(conn, race, rrows, res["runners"], fav_lines)
         except Exception as e:                                    # jamais bloquant pour la publication
             opp = {"error": str(e)}
+        try:                                                      # méthode experte : bloc séparé, lecture seule
+            exp = expert.analyse(conn, race, rrows, res["runners"], line_data)
+        except Exception as e:
+            exp = {"error": str(e)}
         meta = {k: race[k] for k in ("race_id", "date", "reunion", "course", "hippodrome", "name", "discipline", "distance",
                                     "track_type", "going", "corde", "start_mode", "prize", "start_ts", "status", "source")}
         meta["weather"] = json.loads(race["weather_json"]) if race.get("weather_json") else None
@@ -149,7 +153,7 @@ def export_day(conn, date_iso, out=None, predict=True, main=True):
         meta["favorite"] = fav
         meta["odds_count"] = len(priced)
         _write(out / "races" / f"{rid}.json", {**meta, "runners": res["runners"], "lines_by_horse": lines_by_horse,
-                                                "fav_lines": fav_lines, "opportunities": opp,
+                                                "fav_lines": fav_lines, "opportunities": opp, "expert": exp,
                                                 "lines": [],           # compat. anciennes versions de l'app (ne plus l'utiliser)
                                                 "model": res["model"]})
         top = res["runners"][:3]

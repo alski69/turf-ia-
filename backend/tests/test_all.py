@@ -631,3 +631,10 @@ def test_value_adj_shrinks_with_risk():
     assert opportunity.value_adj(1.6, 0.0, 1.0) == pytest.approx(1.6)
     assert opportunity.value_adj(1.6, 1.0, 1.0) == pytest.approx(1.3)
     assert opportunity.value_adj(1.6, 0.0, 1.2) == pytest.approx(1.92)
+
+
+def test_vulnerability_with_partial_odds():
+    # favori du marché connu mais moins de 80 % du lot coté : pas de proba marché, et surtout pas de plantage
+    out = [{"num": i, "p_win": p, "rank": i, "odds": (3.0 if i == 2 else None)} for i, p in ((1, 0.4), (2, 0.3), (3, 0.2), (4, 0.1))]
+    c, mk = opportunity._market_component(2, out, True)
+    assert "p_market" not in mk and 0 <= c <= 1

@@ -6,8 +6,7 @@ COMMON = {
     "age_fit": 0.10, "dist_apt": 0.30, "track_apt": 0.15, "going_apt": 0.15,
     "jockey_rate": 0.20, "trainer_rate": 0.20, "tandem_rate": 0.15,
     "line_rating": 0.45, "h2h_net": 0.20,
-    # Pas de variable « market » : la cote ne participe PLUS au calcul des probabilités (heuristique, GBM, apprentissage).
-    # Elle sert uniquement à repérer le favori du marché et aux badges Outsider / Tocard (engine.py, export.py).
+    "market": 0.20,   # volontairement faible : on privilégie le sportif/physique sur la cote
 }
 
 SPECS = {

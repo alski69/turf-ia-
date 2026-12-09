@@ -494,30 +494,31 @@ def test_programme_keeps_steeplechase_races():
     assert [(r["course"], r["discipline"]) for r in races] == [(4, "OBSTACLE"), (5, "OBSTACLE"), (7, "OBSTACLE")]
 
 
-def test_odds_do_not_change_probabilities(conn):
+def test_odds_back_in_the_model(conn):
     from turf import disciplines
-    assert all("market" not in s["weights"] for s in disciplines.SPECS.values())
+    assert all("market" in s["weights"] for s in disciplines.SPECS.values())
     synthetic.simulate(conn, "PLAT", days=6, races_per_day=2, predict_from=99, start="2025-03-01", reunion=1)
     rid = conn.execute("SELECT race_id FROM races ORDER BY date DESC, course LIMIT 1").fetchone()[0]
+    conn.execute("UPDATE runners SET odds = 2.0 + num WHERE race_id=?", (rid,))
     a = engine.analyse_race(conn, rid, store=False, use_gbm=False)
-    conn.execute("UPDATE runners SET odds = 100.0 / num WHERE race_id=?", (rid,))      # cotes complètement changées
+    conn.execute("UPDATE runners SET odds = 100.0 / num WHERE race_id=?", (rid,))      # cotes inversées
     b = engine.analyse_race(conn, rid, store=False, use_gbm=False)
     pa, pb = ({d["num"]: d["p_win"] for d in x["runners"]} for x in (a, b))
-    assert pa == pytest.approx(pb)                                    # probabilités identiques : la cote n'y entre plus
-    # mais la cote sert toujours aux badges : le seul autorisé à changer
-    assert any(d["role"] in ("OUTSIDER", "TOCARD", "BASE", None) for d in b["runners"])
+    assert pa != pytest.approx(pb)                                    # la cote participe de nouveau aux probabilités
+    nums = sorted(pa); hi, lo = nums[-1], nums[0]
+    assert pb[hi] / pb[lo] > pa[hi] / pa[lo]                          # le cheval devenu favori gagne en probabilité
 
 
-def test_old_market_weight_in_db_is_ignored(conn):
-    db.set_state(conn, "PLAT", "weights", {"market": 2.0, "form": 0.9})
+def test_learned_weight_of_unknown_variable_is_ignored(conn):
+    db.set_state(conn, "PLAT", "weights", {"obsolete": 2.0, "form": 0.9, "market": 0.3})
     w = engine.get_weights(conn, "PLAT")
-    assert "market" not in w and w["form"] == 0.9
+    assert "obsolete" not in w and w["form"] == 0.9 and w["market"] == 0.3
 
 
 def test_gbm_with_old_feature_count_is_ignored(conn, tmp_path, monkeypatch):
     import gzip, pickle, types
-    # modèle entraîné avec une colonne de trop (l'ancienne variable « market »)
-    Old = lambda: types.SimpleNamespace(n_features_in_=len(engine.feature_names("PLAT")) + 4)
+    # modèle entraîné sans la cote (une colonne de moins) : ignoré jusqu'au prochain entraînement
+    Old = lambda: types.SimpleNamespace(n_features_in_=len(engine.feature_names("PLAT")) + 2)
     (tmp_path / "models").mkdir(exist_ok=True)
     with gzip.open(tmp_path / "models" / "PLAT.pkl.gz", "wb") as f:
         pickle.dump(Old(), f)

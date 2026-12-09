@@ -107,6 +107,8 @@ def build_raw(conn, race: dict, runners: list[dict]):
     tand = _tandem(conn, race, runners)
     draw_b = _draw_bias(conn, race) if disc == "PLAT" else {}
     mdiscs = MUSIC_DISCS[disc]
+    inv = [1 / r["odds"] for r in runners if r.get("odds")]
+    overround = sum(inv) if len(inv) == len(runners) and inv else None
     raw = {}
     ctx = {"conn": conn, "race": race, "D": D, "draw_bias": draw_b, "mdiscs": mdiscs,
            "last_shoes": lambda k: _last_shoes(conn, k, race["date"]),
@@ -137,6 +139,7 @@ def build_raw(conn, race: dict, runners: list[dict]):
         ln = lines["ratings"][r["num"]]
         f["line_rating"] = ln["rating"] if ln["evidence"] > 0 else None
         f["h2h_net"] = lines["h2h"][r["num"]] if ln["evidence"] > 0 else None
+        f["market"] = math.log((1 / r["odds"]) / overround) if (overround and r.get("odds")) else None
 
         ENGINES[disc].features(ctx, r, f)      # variables propres à la discipline (turf/engines/)
         raw[r["num"]] = f

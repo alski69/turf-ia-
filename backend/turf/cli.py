@@ -1,6 +1,6 @@
 """CLI : python -m turf.cli {collect,predict,results,train,export,daily,nightly,backfill,demo}"""
 from __future__ import annotations
-import argparse, datetime as dt, json, logging, sys
+import argparse, datetime as dt, json, logging, sys, time
 from zoneinfo import ZoneInfo
 from . import db, config, engine, export, feedback, training
 
@@ -15,11 +15,12 @@ def target_day():
 
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="turf")
-    ap.add_argument("cmd", choices=["collect", "predict", "results", "train", "export", "daily", "nightly", "evening", "morning", "odds", "zebackfill", "backfill", "replay", "repair", "fixhist", "demo"])
+    ap.add_argument("cmd", choices=["collect", "predict", "results", "train", "export", "daily", "nightly", "evening", "morning", "odds", "zebackfill", "ztlines", "backfill", "replay", "repair", "fixhist", "demo"])
     ap.add_argument("--date", default=None)
     ap.add_argument("--days", type=int, default=30)
     ap.add_argument("--no-history", action="store_true")
     ap.add_argument("--limit", type=int, default=None)
+    ap.add_argument("--minutes", type=int, default=40)
     a = ap.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(message)s")
     conn = db.connect()
@@ -99,6 +100,18 @@ def main(argv=None):
         for d, r in zeturf.backfill(conn, a.days):
             print(d, r)
         pub = target_day()                       # le site est redéployé à chaque exécution : on republie le jour courant
+        print({"date": pub, "races_exported": export.publish_day(conn, pub, predict=False)}); export.export_stats(conn)
+    elif a.cmd == "ztlines":                     # historique complet (Zone-Turf) des partants du jour/de demain -> lignes directes/indirectes
+        from .collect import zoneturf
+        paris = dt.datetime.now(ZoneInfo("Europe/Paris")).date().isoformat()
+        t_end = time.time() + a.minutes * 60
+        for d in dict.fromkeys([target_day(), paris]):          # demain d'abord s'il est publié, puis aujourd'hui
+            left = max(1, int((t_end - time.time()) / 60))
+            try:
+                print(zoneturf.collect_lines(conn, d, left))
+            except Exception as e:
+                print({"date": d, "zoneturf": "indisponible", "error": str(e)})
+        pub = target_day()
         print({"date": pub, "races_exported": export.publish_day(conn, pub, predict=False)}); export.export_stats(conn)
     elif a.cmd == "odds":                        # journée : rafraîchit uniquement les cotes PMU et republie (aucun recalcul stocké)
         day = target_day()

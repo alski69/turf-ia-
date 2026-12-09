@@ -4,11 +4,13 @@ on:
     - cron: "0 19 * * *"     # 21h Paris en été   (le contrôle d'heure ci-dessous écarte l'autre)
     - cron: "0 20 * * *"     # 21h Paris en hiver
     - cron: "20 6-19 * * *"  # journée : cotes PMU rafraîchies chaque heure (8h-18h Paris)
+    - cron: "30 21 * * *"    # soir (après la publication de 21h) : historique complet Zone-Turf pour les lignes de demain
+    - cron: "0 5 * * *"      # tôt le matin : idem pour les partants du jour
     - cron: "30 4 * * *"     # matin : derniers règlements + rafraîchissement du jour
   workflow_dispatch:
     inputs:
       mode:
-        description: "evening (pronostics de demain) | morning | odds (rafraîchit les cotes) | zebackfill (historique des réunions hors PMU) | fixhist (nettoie l'historique) | repair (répare + réapprend) | replay (rattrapage d'apprentissage) | daily | nightly | backfill"
+        description: "evening (pronostics de demain) | morning | odds (rafraîchit les cotes) | zebackfill (historique des réunions hors PMU) | ztlines (historique complet Zone-Turf pour les lignes) | fixhist (nettoie l'historique) | repair (répare + réapprend) | replay (rattrapage d'apprentissage) | daily | nightly | backfill"
         default: "evening"
 permissions: {contents: write, pages: write, id-token: write}
 concurrency: {group: turf, cancel-in-progress: false}
@@ -22,6 +24,7 @@ jobs:
           if [ "${{ github.event_name }}" = workflow_dispatch ]; then MODE="${{ github.event.inputs.mode }}"; RUN=true
           elif [ "${{ github.event.schedule }}" = "30 4 * * *" ]; then MODE=morning; RUN=true
           elif [ "${{ github.event.schedule }}" = "20 6-19 * * *" ]; then MODE=odds; RUN=true
+          elif [ "${{ github.event.schedule }}" = "30 21 * * *" ] || [ "${{ github.event.schedule }}" = "0 5 * * *" ]; then MODE=ztlines; RUN=true
           elif [ "$(TZ=Europe/Paris date +%H)" = 21 ]; then MODE=evening; RUN=true
           else MODE=none; RUN=false; fi
           echo "run=$RUN" >> "$GITHUB_OUTPUT"; echo "mode=${MODE:-evening}" >> "$GITHUB_OUTPUT"
@@ -48,7 +51,7 @@ jobs:
         env: {TURF_DB: "${{ github.workspace }}/data/turf.sqlite"}
         run: |
           MODE="${{ needs.gate.outputs.mode }}"
-          python -m turf.cli "$MODE" $( [ "$MODE" = backfill ] && echo "--days 45" ) $( [ "$MODE" = zebackfill ] && echo "--days 21" )
+          python -m turf.cli "$MODE" $( [ "$MODE" = backfill ] && echo "--days 45" ) $( [ "$MODE" = zebackfill ] && echo "--days 21" ) $( [ "$MODE" = ztlines ] && echo "--minutes 100" )
       - name: Sauvegarder la base (1 seul commit orphelin = pas de croissance de l'historique git)
         if: needs.gate.outputs.mode != 'odds'      # le rafraîchissement horaire des cotes ne modifie rien de durable
         run: |

@@ -427,3 +427,26 @@ def test_refresh_arrivals_shows_result_without_settling(conn, monkeypatch, tmp_p
     export.export_day(conn, "2026-12-05", out=tmp_path, predict=False)
     idx = json.loads((tmp_path / "index.json").read_text())
     assert any(r["winner"] for r in idx["races"])
+
+
+def test_zoneturf_full_arrival_completes_partial_pmu_history(conn):
+    """La fiche Zone-Turf donne l'arrivée complète : elle complète (sans doublon) une course PMU partielle, même datée de la veille."""
+    from turf.collect import zoneturf
+    res = zoneturf.parse_horse((FX / "zonet_cheval.html").read_text(), before="2026-12-09")
+    assert len(res) == 1
+    hr, rows = res[0]
+    assert (hr["date"], hr["distance"], hr["discipline"]) == ("2026-04-13", 2875, "ATTELE") and len(rows) >= 8
+    k = {r["horse_key"]: r for r in rows}
+    assert k["KALINKADUGRENAT"]["place"] == 8 and k["KRICKDECONDE"]["place"] is None and k["KRICKDECONDE"]["code"] == "DQ"
+    # le PMU connaissait déjà la course (datée 12/04, seulement Kalinka)
+    old = {"hist_id": "2026-04-12|ARGENTAN|2875|" + hr["name"], "date": "2026-04-12", "hippodrome": "ARGENTAN", "name": hr["name"],
+           "discipline": "ATTELE", "distance": 2875, "going": None, "track_type": None, "field_size": 6, "prize": None}
+    db.upsert(conn, "hist_races", old)
+    conn.execute("INSERT INTO hist_results(hist_id,horse_key,place,code,name) VALUES(?,?,?,?,?)", (old["hist_id"], "KALINKADUGRENAT", 8, "OK", "KALINKA DU GRENAT"))
+    added = zoneturf.store(conn, hr, rows)
+    assert conn.execute("SELECT COUNT(*) FROM hist_races").fetchone()[0] == 1
+    assert conn.execute("SELECT COUNT(*) FROM hist_results WHERE hist_id=?", (old["hist_id"],)).fetchone()[0] == len(rows)
+    assert added == len(rows) - 1 and zoneturf.store(conn, hr, rows) == 0          # idempotent
+    page = '<a href="/cheval/eltyme-2028673/" class="link" title="Eltyme" target="_blank">x</a> <a href="/programmes/r1-vincennes-200492.html?#1">r</a>'
+    assert zoneturf.parse_horse_links(page) == {"ELTYME": "/cheval/eltyme-2028673/"}
+    assert zoneturf.parse_reunion_links(page) == ["/programmes/r1-vincennes-200492.html"]

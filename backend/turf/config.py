@@ -8,14 +8,17 @@ PMU_BASE = os.environ.get("PMU_BASE", "https://online.turfinfo.api.pmu.fr/rest/c
 DISCIPLINES = ("PLAT", "ATTELE", "MONTE", "OBSTACLE")
 TROT = ("ATTELE", "MONTE")
 
-_DISC = {"PLAT": "PLAT", "ATTELE": "ATTELE", "MONTE": "MONTE", "TROT_ATTELE": "ATTELE",
-         "TROT_MONTE": "MONTE", "HAIE": "OBSTACLE", "STEEPLE": "OBSTACLE",
-         "STEEPLE-CHASE": "OBSTACLE", "STEEPLE_CHASE": "OBSTACLE", "CROSS": "OBSTACLE",
-         "CROSS-COUNTRY": "OBSTACLE", "CROSS_COUNTRY": "OBSTACLE", "OBSTACLE": "OBSTACLE"}
+_DISC = {"PLAT": "PLAT", "ATTELE": "ATTELE", "MONTE": "MONTE", "TROTATTELE": "ATTELE", "TROTMONTE": "MONTE",
+         "HAIE": "OBSTACLE", "HAIES": "OBSTACLE", "STEEPLE": "OBSTACLE", "STEEPLECHASE": "OBSTACLE",
+         "CROSS": "OBSTACLE", "CROSSCOUNTRY": "OBSTACLE", "OBSTACLE": "OBSTACLE"}
 
 
 def norm_discipline(s):
-    return _DISC.get(str(s or "").strip().upper().replace(" ", "_"))
+    """Discipline PMU -> PLAT | ATTELE | MONTE | OBSTACLE (None si inconnue). Accents, espaces, tirets et soulignés ignorés :
+    'STEEPLECHASE', 'Steeple-Chase', 'STEEPLE_CHASE', 'steeple chase' -> OBSTACLE. Avant, 'STEEPLECHASE' (écriture PMU)
+    n'était pas reconnu et la course était sautée sans message (ex. Pau R2 C5 et C7)."""
+    t = unicodedata.normalize("NFKD", str(s or "")).encode("ascii", "ignore").decode().upper()
+    return _DISC.get(re.sub(r"[^A-Z]", "", t))
 
 
 def horse_key(name):

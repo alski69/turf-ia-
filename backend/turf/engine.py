@@ -17,7 +17,8 @@ def feature_names(disc):
 
 def get_weights(conn, disc):
     w = dict(SPECS[disc]["weights"])
-    w.update(db.get_state(conn, disc, "weights", {}))
+    # poids appris : seulement ceux des variables encore utilisées (un ancien poids « market » en base est ignoré)
+    w.update({k: v for k, v in db.get_state(conn, disc, "weights", {}).items() if k in w})
     return w
 
 
@@ -47,7 +48,12 @@ def load_gbm(disc):
     if disc not in _cache or _cache[disc][0] != m:
         with gzip.open(path, "rb") as f:
             _cache[disc] = (m, pickle.load(f))
-    return _cache[disc][1]
+    model = _cache[disc][1]
+    # un GBM entraîné avec une autre liste de variables (ex. avant le retrait de la cote) est ignoré jusqu'au prochain
+    # entraînement : sinon il lirait les colonnes de travers. Le pronostic repose alors sur l'heuristique seule.
+    if getattr(model, "n_features_in_", None) not in (None, len(feature_names(disc)) + 3):
+        return None
+    return model
 
 
 def top3_probs(p, seed, sims=6000):

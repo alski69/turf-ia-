@@ -92,7 +92,7 @@ def parse_horse(html, before=None):
         hdr = [th.get_text(" ", strip=True).lower() for th in tab.find_all("tr")[0].find_all("th")]
         ix = lambda *keys: next((i for i, h in enumerate(hdr) if any(k in h for k in keys)), None)
         i_name, i_rk, i_w, i_gap = ix("cheval"), ix("red.km"), ix("poids", "pds"), ix("écart", "ecart")
-        rows, cum, first = [], 0.0, True
+        rows, gaps = [], []
         for tr in tab.find_all("tr")[1:]:
             tds = tr.find_all("td")
             if len(tds) <= (i_name or 1) or "non-partant" in (tr.get("class") or []):
@@ -106,12 +106,7 @@ def parse_horse(html, before=None):
             gap_txt = tds[i_gap].get_text(strip=True) if i_gap is not None and i_gap < len(tds) else ""
             rank = tds[0].get_text(strip=True)
             if rank.isdigit():
-                place, code = int(rank), "OK"
-                if not first:
-                    g = pmu.parse_margin(gap_txt)
-                    cum = None if (g is None or cum is None) else cum + g
-                margin = 0.0 if first else cum
-                first = False
+                place, code, margin = int(rank), "OK", None          # marge calculée après lecture du tableau complet
             else:
                 place, margin = None, None
                 u = rank.upper()
@@ -122,6 +117,11 @@ def parse_horse(html, before=None):
                 weight = None
             rows.append({"horse_key": horse_key(nm), "name": nm, "place": place, "code": code,
                          "weight": weight, "rk": pmu._rk_seconds(rk_txt), "margin": margin})
+            if place is not None:
+                gaps.append((place, gap_txt, rows[-1]))
+        gaps.sort(key=lambda g: g[0])
+        for (_, _, row), m in zip(gaps, pmu.accumulate_margins([(pl, gt) for pl, gt, _ in gaps])):
+            row["margin"] = m                                        # écart illisible = estimé, plus de chaîne coupée
         if len(rows) < 2 or not name:
             continue
         hid = f"{date_iso}|{hippo}|{distance}|{name.upper()}"
@@ -148,8 +148,9 @@ def store(conn, hr, rows):
         cur = conn.execute("INSERT OR IGNORE INTO hist_results(hist_id,horse_key,place,code,weight,rk,margin,name) VALUES(?,?,?,?,?,?,?,?)",
                            (hid, x["horse_key"], x["place"], x["code"], x["weight"], x["rk"], x["margin"], x["name"]))
         n += cur.rowcount
-        conn.execute("UPDATE hist_results SET name=COALESCE(name,?), place=COALESCE(place,?), rk=COALESCE(rk,?), weight=COALESCE(weight,?) "
-                     "WHERE hist_id=? AND horse_key=?", (x["name"], x["place"], x["rk"], x["weight"], hid, x["horse_key"]))
+        conn.execute("UPDATE hist_results SET name=COALESCE(name,?), place=COALESCE(place,?), rk=COALESCE(rk,?), weight=COALESCE(weight,?), "
+                     "margin=COALESCE(margin,?) WHERE hist_id=? AND horse_key=?",   # complète aussi les écarts restés vides
+                     (x["name"], x["place"], x["rk"], x["weight"], x["margin"], hid, x["horse_key"]))
     return n
 
 

@@ -46,9 +46,16 @@ def horse_lines(num, line_data, names):
 
 def favorite_lines(ref, line_data, names, pwin):
     """Position de chaque partant face à la référence `ref` (favori du marché), d'après les confrontations déjà calculées.
-    Statuts : BEAT_DIRECT (a battu la référence en course), BEAT_INDIRECT (X > B > réf.), LOST_DIRECT, LOST_INDIRECT, NONE (« Aucune ligne »).
+    Statuts, dans cet ordre de priorité :
+      BEAT_DIRECT (a battu la référence en course), BEAT_INDIRECT (X > B > réf.), LOST_DIRECT, LOST_INDIRECT,
+      MET      : se sont croisés mais sans ordre exploitable (non-classés, incident) -> pas une ligne, mais pas « Aucune ligne » ;
+      NO_DATA  : l'un des deux n'a aucune course connue chez nous -> on ne peut rien conclure ;
+      NONE     : « Aucune ligne », uniquement si les deux ont un historique et ne se sont jamais croisés, ni directement ni indirectement.
     Lecture seule des lignes : n'influence aucun calcul de pronostic."""
     pairs, chains = line_data.get("pairs", []), line_data.get("chains", [])
+    meetings = line_data.get("meetings", [])
+    hist = line_data.get("with_history")
+    hist = None if hist is None else set(hist)                   # None : ancienne donnée, on ne sait pas -> comportement d'avant
     key = lambda o: (o["dist"], o["place"], o["opp_place"], (o["date"] or "")[:7])
     ckey = lambda c: (c["via"], c["dist1"], c["dist2"], c["d1"][:7], c["d2"][:7])
     mk = lambda c: {"a": c["a"], "a_name": names.get(c["a"]), "x": c["x"], "x_name": names.get(c["x"]), "via": c["via"],
@@ -62,9 +69,16 @@ def favorite_lines(ref, line_data, names, pwin):
         ld = _dedupe([_opp(p, n) for p in pairs if p["a"] == ref and p["b"] == n], key, ("date",))
         bi = _dedupe([c for c in chains if c["a"] == n and c["x"] == ref], ckey, ("d1", "d2"))
         li = _dedupe([c for c in chains if c["a"] == ref and c["x"] == n], ckey, ("d1", "d2"))
-        st = "BEAT_DIRECT" if bd else "BEAT_INDIRECT" if bi else "LOST_DIRECT" if ld else "LOST_INDIRECT" if li else "NONE"
+        mt = [m for m in meetings if {m["a"], m["b"]} == {n, ref}]
+        no_hist = None if hist is None else [w for w, k in (("self", n), ("ref", ref)) if k not in hist]
+        st = ("BEAT_DIRECT" if bd else "BEAT_INDIRECT" if bi else "LOST_DIRECT" if ld else "LOST_INDIRECT" if li
+              else "MET" if mt else "NO_DATA" if no_hist else "NONE")
+        mine = lambda m: {"date": m["date"], "hippodrome": m["hippodrome"], "dist": m["dist"],
+                          "place": m["place_a"] if m["a"] == n else m["place_b"], "opp_place": m["place_b"] if m["a"] == n else m["place_a"],
+                          "code": m["code_a"] if m["a"] == n else m["code_b"], "opp_code": m["code_b"] if m["a"] == n else m["code_a"]}
         by[str(n)] = {"status": st, "direct": (bd or ld)[:3], "indirect": [mk(c) for c in (bi or li)[:3]],
-                      "n_direct": len(bd or ld), "n_indirect": len(bi or li)}
+                      "n_direct": len(bd or ld), "n_indirect": len(bi or li),
+                      "met": [mine(m) for m in mt][:3] if st == "MET" else [], "no_hist": no_hist if st == "NO_DATA" else None}
     order = {"BEAT_DIRECT": 0, "BEAT_INDIRECT": 1}
     top = sorted((int(n) for n, v in by.items() if v["status"] in order), key=lambda n: (order[by[str(n)]["status"]], -(pwin.get(n) or 0)))[:3]
     return {"by_num": by, "top": top}

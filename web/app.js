@@ -333,13 +333,23 @@ const refWord = fl => fl && fl.ref_kind === "model" ? "notre n°1" : "le favori"
 function vsChip(x, fl) {
   const w = refWord(fl);
   const t = {BEAT_DIRECT: [`✔ a battu ${w}`, "ok"], BEAT_INDIRECT: [`↪ a battu ${w} indirectement`, "ok"], LOST_DIRECT: [`✘ battu par ${w}`, "ko"],
-             LOST_INDIRECT: [`✘ battu par ${w} indirectement`, "ko"], NONE: ["Aucune ligne", "mut"], REF: [fl && fl.ref_kind === "model" ? "réf. : notre n°1" : "⭐ favori", "fav"]}[x.vs_fav];
+             LOST_INDIRECT: [`✘ battu par ${w} indirectement`, "ko"], MET: [`≈ déjà croisé ${w} (ordre inconnu)`, "mut"],
+             NO_DATA: ["Historique incomplet", "mut"], NONE: ["Aucune ligne", "mut"], REF: [fl && fl.ref_kind === "model" ? "réf. : notre n°1" : "⭐ favori", "fav"]}[x.vs_fav];
   return t ? `<div><span class="vs ${t[1]}">${t[0]}</span></div>` : "";
 }
 function vsDetail(v, fl) {
   if (!v) return '<div class="mut">Données de lignes indisponibles.</div>';
   const w = refWord(fl);
   if (v.status === "NONE") return `<div class="mut"><b>Aucune ligne</b> : ce cheval n'a jamais couru contre ${w}, ni directement, ni via un adversaire commun.</div>`;
+  if (v.status === "NO_DATA") {
+    const who = (v.no_hist || []).length === 2 ? `ni ce cheval ni ${w}` : (v.no_hist || []).includes("ref") ? w : "ce cheval";
+    return `<div class="mut"><b>Historique incomplet</b> : nous n'avons aucune course passée pour ${who}. Impossible de dire s'ils se sont déjà croisés.</div>`;
+  }
+  if (v.status === "MET") {
+    const pos = (p, c) => p ? `${p}ᵉ` : ({DQ: "disq.", ARRET: "arrêté", TOMBE: "tombé"}[c] || "non classé");
+    return `<div class="mut"><b>Déjà croisés</b>, mais l'ordre d'arrivée entre eux n'est pas connu :</div>` + (v.met || []).map(m =>
+      `<div class="mut">• ${esc(m.date || "")} · ${esc(m.hippodrome || "")}${m.dist ? " · " + m.dist + " m" : ""} : ce cheval ${pos(m.place, m.code)}, ${w} ${pos(m.opp_place, m.opp_code)}</div>`).join("");
+  }
   const dir = v.status === "BEAT_DIRECT" ? "beat" : "lost";
   return (v.direct || []).map(o => oppLine(o, dir)).join("") + (v.indirect || []).map(c => chainLine(c, v.status === "BEAT_INDIRECT" ? "a" : "x")).join("");
 }

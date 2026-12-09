@@ -79,6 +79,30 @@ def parse_margin(s):
     return tot if ok else None
 
 
+DEFAULT_GAP_L = 1.5   # écart ESTIMÉ par place quand le texte est illisible (« ALL », vide, distancé…) ou qu'un classé manque
+
+
+def accumulate_margins(rows):
+    """rows = [(place, texte_écart_avec_le_précédent)] des CLASSÉS, triés par place (le 1er = vainqueur).
+    -> [longueurs derrière le vainqueur], une valeur par ligne.
+    Avant : un seul écart illisible mettait tout le reste à None, et les chevaux suivants perdaient leur avantage en longueurs.
+    Maintenant : un écart illisible est estimé (1,5 L par place) et l'addition continue ; une place sautée (classé absent
+    de la liste) ajoute aussi 1,5 L par place manquante ; deux chevaux à égalité de place gardent la même marge."""
+    out, cum, prev = [], 0.0, None
+    for i, (place, gap) in enumerate(rows):
+        if i > 0:
+            if place is not None and prev is not None and place == prev:
+                g = 0.0                                          # dead-heat
+            else:
+                step = max(1, (place - prev) if (place is not None and prev is not None) else 1)
+                g = parse_margin(gap)
+                g = DEFAULT_GAP_L * step if g is None else g + DEFAULT_GAP_L * (step - 1)
+            cum += g
+        out.append(round(cum, 2))
+        prev = place
+    return out
+
+
 def _incident_code(txt):
     t = str(txt or "").upper()
     if not t:
@@ -179,15 +203,8 @@ def parse_perf(js, fallback_disc):
             parts = cc.get("participants") or []
             placed = sorted((p for p in parts if (p.get("place") or {}).get("place")),
                             key=lambda p: p["place"]["place"])
-            cum, margins = 0.0, {}
-            for i, p in enumerate(placed):
-                if i > 0:
-                    g = parse_margin(p.get("distanceAvecPrecedent"))
-                    if g is None:
-                        cum = None
-                    elif cum is not None:
-                        cum += g
-                margins[id(p)] = cum
+            margins = dict(zip(map(id, placed), accumulate_margins(
+                [(p["place"]["place"], p.get("distanceAvecPrecedent")) for p in placed])))
             res = []
             for p in parts:
                 pl = (p.get("place") or {}).get("place")

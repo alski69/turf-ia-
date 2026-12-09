@@ -85,7 +85,8 @@ def compute_lines(conn, race: dict, runners: list[dict]) -> dict:
     today["_dist"] = race.get("distance")
     keys = [r["horse_key"] for r in runners]
     empty = {"ratings": {r["num"]: {"rating": 0.0, "evidence": 0.0} for r in runners},
-             "direct": [], "h2h": {r["num"]: 0.0 for r in runners}, "pairs": [], "chains": []}
+             "direct": [], "h2h": {r["num"]: 0.0 for r in runners}, "pairs": [], "chains": [],
+             "meetings": [], "with_history": []}
     if len(keys) < 2:
         return empty
     races, results = _load_network(conn, keys, disc, race["date"])
@@ -142,7 +143,7 @@ def compute_lines(conn, race: dict, runners: list[dict]) -> dict:
                 if ahead is not None:
                     w, l = (a, b) if ahead else (b, a)
                     e_w = None if edge is None else (edge if ahead else -edge)   # avantage RECALCULÉ d'aujourd'hui pour w
-                    pairs.append({"a": today[w["horse_key"]]["num"], "b": today[l["horse_key"]]["num"],
+                    pairs.append({"hid": hid, "a": today[w["horse_key"]]["num"], "b": today[l["horse_key"]]["num"],
                                   "a_name": today[w["horse_key"]]["name"], "b_name": today[l["horse_key"]]["name"],
                                   "date": hr["date"], "hippodrome": hr["hippodrome"], "dist": hr["distance"],
                                   "place_a": w.get("place"), "place_b": l.get("place"),
@@ -168,6 +169,7 @@ def compute_lines(conn, race: dict, runners: list[dict]) -> dict:
     direct.sort(key=lambda d: (d["date"]), reverse=True)
     pairs.sort(key=lambda p: p["date"], reverse=True)
     h2h = {r["num"]: (h2h_sum[r["num"]] / h2h_n[r["num"]] if h2h_n[r["num"]] else 0.0) for r in runners}
+    meetings, with_history = _meetings(results, races, today, pairs)
     chains = _chains(results, races, today, runners, pairs, trot)
     missing = sorted({c["via_key"] for c in chains if c["via"] == c["via_key"]})
     if missing:                                    # nom absent de l'historique : on le retrouve parmi nos partants connus
@@ -176,7 +178,32 @@ def compute_lines(conn, race: dict, runners: list[dict]) -> dict:
             f"SELECT horse_key, MAX(name) name FROM runners WHERE horse_key IN ({ph}) AND name IS NOT NULL GROUP BY horse_key", missing)}
         for c in chains:
             c["via"] = known.get(c["via_key"], c["via"])
-    return {"ratings": ratings, "direct": direct, "h2h": h2h, "pairs": pairs, "chains": chains}
+    return {"ratings": ratings, "direct": direct, "h2h": h2h, "pairs": pairs, "chains": chains,
+            "meetings": meetings, "with_history": with_history}
+
+
+def _meetings(results, races, today, pairs):
+    """Rencontres SANS ordre exploitable entre deux partants du jour (deux non-classés, incident DQ/arrêté/tombé…).
+    Elles ne font pas une ligne (on ne sait pas qui a fini devant), mais elles prouvent que les deux chevaux se sont croisés :
+    « Aucune ligne » ne doit donc pas s'afficher pour eux. Retourne aussi les partants qui ont au moins une course connue."""
+    known = {(frozenset((p["a"], p["b"])), p["hid"]) for p in pairs}
+    out, seen = [], set()
+    for hid, rows in results.items():
+        here = [r for r in rows if r["horse_key"] in today]
+        seen.update(today[r["horse_key"]]["num"] for r in here)
+        hr = races[hid]
+        for i in range(len(here)):
+            for j in range(i + 1, len(here)):
+                a, b = here[i], here[j]
+                na, nb = today[a["horse_key"]]["num"], today[b["horse_key"]]["num"]
+                if (frozenset((na, nb)), hid) in known:
+                    continue
+                out.append({"a": na, "b": nb, "a_name": today[a["horse_key"]]["name"], "b_name": today[b["horse_key"]]["name"],
+                            "date": hr["date"], "hippodrome": hr["hippodrome"], "dist": hr["distance"],
+                            "place_a": a.get("place"), "place_b": b.get("place"),
+                            "code_a": a.get("code") or "OK", "code_b": b.get("code") or "OK"})
+    out.sort(key=lambda m: m["date"], reverse=True)
+    return out, sorted(seen)
 
 
 def _ahead(a, b, trot):

@@ -1,7 +1,7 @@
 """Export JSON statique consommé par la PWA (hébergée gratuitement sur GitHub Pages)."""
 from __future__ import annotations
 import json, pathlib, datetime as dt
-from . import db, engine, config, music
+from . import db, engine, config, music, opportunity
 from .features import trainer_context, race_inputs
 
 
@@ -46,9 +46,16 @@ def horse_lines(num, line_data, names):
 
 def favorite_lines(ref, line_data, names, pwin):
     """Position de chaque partant face à la référence `ref` (favori du marché), d'après les confrontations déjà calculées.
-    Statuts : BEAT_DIRECT (a battu la référence en course), BEAT_INDIRECT (X > B > réf.), LOST_DIRECT, LOST_INDIRECT, NONE (« Aucune ligne »).
+    Statuts, dans cet ordre de priorité :
+      BEAT_DIRECT (a battu la référence en course), BEAT_INDIRECT (X > B > réf.), LOST_DIRECT, LOST_INDIRECT,
+      MET      : se sont croisés mais sans ordre exploitable (non-classés, incident) -> pas une ligne, mais pas « Aucune ligne » ;
+      NO_DATA  : l'un des deux n'a aucune course connue chez nous -> on ne peut rien conclure ;
+      NONE     : « Aucune ligne », uniquement si les deux ont un historique et ne se sont jamais croisés, ni directement ni indirectement.
     Lecture seule des lignes : n'influence aucun calcul de pronostic."""
     pairs, chains = line_data.get("pairs", []), line_data.get("chains", [])
+    meetings = line_data.get("meetings", [])
+    hist = line_data.get("with_history")
+    hist = None if hist is None else set(hist)                   # None : ancienne donnée, on ne sait pas -> comportement d'avant
     key = lambda o: (o["dist"], o["place"], o["opp_place"], (o["date"] or "")[:7])
     ckey = lambda c: (c["via"], c["dist1"], c["dist2"], c["d1"][:7], c["d2"][:7])
     mk = lambda c: {"a": c["a"], "a_name": names.get(c["a"]), "x": c["x"], "x_name": names.get(c["x"]), "via": c["via"],
@@ -62,9 +69,16 @@ def favorite_lines(ref, line_data, names, pwin):
         ld = _dedupe([_opp(p, n) for p in pairs if p["a"] == ref and p["b"] == n], key, ("date",))
         bi = _dedupe([c for c in chains if c["a"] == n and c["x"] == ref], ckey, ("d1", "d2"))
         li = _dedupe([c for c in chains if c["a"] == ref and c["x"] == n], ckey, ("d1", "d2"))
-        st = "BEAT_DIRECT" if bd else "BEAT_INDIRECT" if bi else "LOST_DIRECT" if ld else "LOST_INDIRECT" if li else "NONE"
+        mt = [m for m in meetings if {m["a"], m["b"]} == {n, ref}]
+        no_hist = None if hist is None else [w for w, k in (("self", n), ("ref", ref)) if k not in hist]
+        st = ("BEAT_DIRECT" if bd else "BEAT_INDIRECT" if bi else "LOST_DIRECT" if ld else "LOST_INDIRECT" if li
+              else "MET" if mt else "NO_DATA" if no_hist else "NONE")
+        mine = lambda m: {"date": m["date"], "hippodrome": m["hippodrome"], "dist": m["dist"],
+                          "place": m["place_a"] if m["a"] == n else m["place_b"], "opp_place": m["place_b"] if m["a"] == n else m["place_a"],
+                          "code": m["code_a"] if m["a"] == n else m["code_b"], "opp_code": m["code_b"] if m["a"] == n else m["code_a"]}
         by[str(n)] = {"status": st, "direct": (bd or ld)[:3], "indirect": [mk(c) for c in (bi or li)[:3]],
-                      "n_direct": len(bd or ld), "n_indirect": len(bi or li)}
+                      "n_direct": len(bd or ld), "n_indirect": len(bi or li),
+                      "met": [mine(m) for m in mt][:3] if st == "MET" else [], "no_hist": no_hist if st == "NO_DATA" else None}
     order = {"BEAT_DIRECT": 0, "BEAT_INDIRECT": 1}
     top = sorted((int(n) for n, v in by.items() if v["status"] in order), key=lambda n: (order[by[str(n)]["status"]], -(pwin.get(n) or 0)))[:3]
     return {"by_num": by, "top": top}
@@ -123,6 +137,11 @@ def export_day(conn, date_iso, out=None, predict=True, main=True):
                          "ref_odds": fav["odds"] if fav else None, **fl}
             for d in res["runners"]:
                 d["vs_fav"] = "REF" if d["num"] == ref_num else (fl["by_num"].get(str(d["num"])) or {}).get("status")
+        # détection d'opportunités : bloc isolé, en lecture seule (n'altère ni probabilités, ni classement, ni rôles)
+        try:
+            opp = opportunity.analyse(conn, race, rrows, res["runners"], fav_lines)
+        except Exception as e:                                    # jamais bloquant pour la publication
+            opp = {"error": str(e)}
         meta = {k: race[k] for k in ("race_id", "date", "reunion", "course", "hippodrome", "name", "discipline", "distance",
                                     "track_type", "going", "corde", "start_mode", "prize", "start_ts", "status", "source")}
         meta["weather"] = json.loads(race["weather_json"]) if race.get("weather_json") else None
@@ -130,13 +149,14 @@ def export_day(conn, date_iso, out=None, predict=True, main=True):
         meta["favorite"] = fav
         meta["odds_count"] = len(priced)
         _write(out / "races" / f"{rid}.json", {**meta, "runners": res["runners"], "lines_by_horse": lines_by_horse,
-                                                "fav_lines": fav_lines,
+                                                "fav_lines": fav_lines, "opportunities": opp,
                                                 "lines": [],           # compat. anciennes versions de l'app (ne plus l'utiliser)
                                                 "model": res["model"]})
         top = res["runners"][:3]
         summary.append({**meta, "n": n, "picks": [{"num": t["num"], "name": t["name"], "role": t["role"],
                          "confidence": round(t["confidence"], 1),
                          "odds": info.get(t["num"], {}).get("odds")} for t in top],
+                        "vuln": (opp or {}).get("vulnerability", {}).get("index") if isinstance(opp, dict) else None,
                         "winner": next((d["num"] for d in res["runners"] if d["finish_pos"] == 1), None)})
     if summary:
         idx = {"date": date_iso, "generated": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"), "races": summary}

@@ -1,7 +1,7 @@
 import json, pathlib, sys, statistics
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 import pytest
-from turf import db, music, synthetic, lines, training, engine, feedback
+from turf import db, music, synthetic, lines, training, engine, feedback, export
 from turf.collect import pmu
 
 FX = pathlib.Path(__file__).parent / "fixtures"
@@ -362,7 +362,7 @@ def test_memory_and_favorite_lines_with_real_predictions(conn, tmp_path):
     race = json.loads((tmp_path / "races" / f"{json.loads((tmp_path / 'index.json').read_text())['races'][0]['race_id']}.json").read_text())
     fl = race["fav_lines"]
     assert fl["ref_kind"] in ("market", "model") and {"by_num", "top"} <= set(fl)
-    assert {r["vs_fav"] for r in race["runners"]} <= {"REF", "BEAT_DIRECT", "BEAT_INDIRECT", "LOST_DIRECT", "LOST_INDIRECT", "NONE"}
+    assert {r["vs_fav"] for r in race["runners"]} <= {"REF", "BEAT_DIRECT", "BEAT_INDIRECT", "LOST_DIRECT", "LOST_INDIRECT", "MET", "NO_DATA", "NONE"}
 
 
 def test_publish_day_keeps_previous_day_available(conn, tmp_path):
@@ -450,3 +450,184 @@ def test_zoneturf_full_arrival_completes_partial_pmu_history(conn):
     page = '<a href="/cheval/eltyme-2028673/" class="link" title="Eltyme" target="_blank">x</a> <a href="/programmes/r1-vincennes-200492.html?#1">r</a>'
     assert zoneturf.parse_horse_links(page) == {"ELTYME": "/cheval/eltyme-2028673/"}
     assert zoneturf.parse_reunion_links(page) == ["/programmes/r1-vincennes-200492.html"]
+
+
+
+# ---------------------------------------------------------------- refactoring : lignes, cotes, « Aucune ligne »
+def test_margins_unreadable_gap_is_estimated():
+    # B 1 L ; C « ALL » illisible ; D 2 L ; E 1/2 L. Avant : C, D et E perdaient tous leur marge (None).
+    m = pmu.accumulate_margins([(1, None), (2, "1 L"), (3, "ALL"), (4, "2 L"), (5, "1/2 L")])
+    assert m == [0.0, 1.0, 2.5, 4.5, 5.0]
+    # place sautée (6e absent de la liste) : +1,5 L par place manquante ; dead-heat : même marge
+    assert pmu.accumulate_margins([(1, None), (2, "1 L"), (2, "nez"), (5, "1 L")]) == [0.0, 1.0, 1.0, 5.0]
+
+
+def test_pmu_perf_keeps_margins_after_unreadable_gap():
+    def part(n, place, gap):
+        return {"nomCheval": n, "place": {"place": place}, "distanceAvecPrecedent": gap}
+    js = {"participants": [{"coursesCourues": [{"date": 1780000000000, "hippodrome": "X", "distance": 1200, "nomPrix": "P",
+          "discipline": "PLAT", "participants": [part("A", 1, None), part("B", 2, "1 L"), part("C", 3, "ALL"), part("D", 4, "2 L")]}]}]}
+    _, res = pmu.parse_perf(js, "PLAT")[0]
+    assert {x["horse_key"]: x["margin"] for x in res} == {"A": 0.0, "B": 1.0, "C": 2.5, "D": 4.5}
+
+
+def test_zoneturf_margins_no_longer_cut():
+    from turf.collect import zoneturf
+    html = (FX / "zonet_cheval.html").read_text(encoding="utf-8")
+    for _, rows in zoneturf.parse_horse(html):
+        placed = [r for r in rows if r["place"]]
+        assert all(r["margin"] is not None for r in placed)            # plus aucun classé sans marge
+
+
+@pytest.mark.parametrize("txt", ["STEEPLECHASE", "Steeple-Chase", "STEEPLE_CHASE", "steeple chase", "HAIES", "Cross-Country", "CROSSCOUNTRY"])
+def test_obstacle_disciplines_recognised(txt):
+    from turf.config import norm_discipline
+    assert norm_discipline(txt) == "OBSTACLE"
+
+
+def test_programme_keeps_steeplechase_races():
+    js = {"programme": {"reunions": [{"numOfficiel": 2, "hippodrome": {"libelleCourt": "PAU"}, "courses": [
+        {"numOrdre": 4, "discipline": "HAIE", "libelle": "PRIX H", "distance": 3500},
+        {"numOrdre": 5, "discipline": "STEEPLECHASE", "libelle": "PRIX DU CHATEAU DE PAU", "distance": 4300},
+        {"numOrdre": 7, "discipline": "STEEPLECHASE", "libelle": "PRIX ANDRE TOULET", "distance": 4400}]}]}}
+    races = pmu.parse_programme(js, "2026-12-09")
+    assert [(r["course"], r["discipline"]) for r in races] == [(4, "OBSTACLE"), (5, "OBSTACLE"), (7, "OBSTACLE")]
+
+
+def test_odds_do_not_change_probabilities(conn):
+    from turf import disciplines
+    assert all("market" not in s["weights"] for s in disciplines.SPECS.values())
+    synthetic.simulate(conn, "PLAT", days=6, races_per_day=2, predict_from=99, start="2025-03-01", reunion=1)
+    rid = conn.execute("SELECT race_id FROM races ORDER BY date DESC, course LIMIT 1").fetchone()[0]
+    a = engine.analyse_race(conn, rid, store=False, use_gbm=False)
+    conn.execute("UPDATE runners SET odds = 100.0 / num WHERE race_id=?", (rid,))      # cotes complètement changées
+    b = engine.analyse_race(conn, rid, store=False, use_gbm=False)
+    pa, pb = ({d["num"]: d["p_win"] for d in x["runners"]} for x in (a, b))
+    assert pa == pytest.approx(pb)                                    # probabilités identiques : la cote n'y entre plus
+    # mais la cote sert toujours aux badges : le seul autorisé à changer
+    assert any(d["role"] in ("OUTSIDER", "TOCARD", "BASE", None) for d in b["runners"])
+
+
+def test_old_market_weight_in_db_is_ignored(conn):
+    db.set_state(conn, "PLAT", "weights", {"market": 2.0, "form": 0.9})
+    w = engine.get_weights(conn, "PLAT")
+    assert "market" not in w and w["form"] == 0.9
+
+
+def test_gbm_with_old_feature_count_is_ignored(conn, tmp_path, monkeypatch):
+    import gzip, pickle, types
+    # modèle entraîné avec une colonne de trop (l'ancienne variable « market »)
+    Old = lambda: types.SimpleNamespace(n_features_in_=len(engine.feature_names("PLAT")) + 4)
+    (tmp_path / "models").mkdir(exist_ok=True)
+    with gzip.open(tmp_path / "models" / "PLAT.pkl.gz", "wb") as f:
+        pickle.dump(Old(), f)
+    engine._cache.clear()
+    assert engine.load_gbm("PLAT") is None
+
+
+def _fav(pairs=(), chains=(), meetings=(), with_history=(1, 2, 3, 4)):
+    return export.favorite_lines(1, {"pairs": list(pairs), "chains": list(chains), "meetings": list(meetings),
+                                     "with_history": list(with_history)}, {1: "REF", 2: "B", 3: "C", 4: "D"}, {})
+
+
+def test_aucune_ligne_only_when_really_never_met():
+    met = {"a": 2, "b": 1, "a_name": "B", "b_name": "REF", "date": "2026-11-01", "hippodrome": "PAU", "dist": 4300,
+           "place_a": None, "place_b": None, "code_a": "TOMBE", "code_b": "OK"}
+    by = _fav(meetings=[met], with_history=(1, 2, 3))["by_num"]
+    assert by["2"]["status"] == "MET" and by["2"]["met"][0]["code"] == "TOMBE"     # croisés, ordre inconnu
+    assert by["3"]["status"] == "NONE"                                                # historique des deux, jamais croisés
+    assert by["4"]["status"] == "NO_DATA" and by["4"]["no_hist"] == ["self"]          # pas d'historique : on ne conclut pas
+    assert _fav(with_history=(2, 3, 4))["by_num"]["3"]["no_hist"] == ["ref"]
+
+
+def test_meetings_from_lines_when_order_unknown(conn):
+    # deux non-classés (ZEturf) et une chute : ils se sont croisés, sans ordre exploitable
+    conn.execute("INSERT INTO hist_races(hist_id,date,hippodrome,name,discipline,distance,field_size) VALUES('h','2026-11-01','PAU','P','OBSTACLE',4300,3)")
+    for k, place, code in (("A", None, "OK"), ("B", None, "OK"), ("C", None, "TOMBE")):
+        conn.execute("INSERT INTO hist_results(hist_id,horse_key,place,code,name) VALUES('h',?,?,?,?)", (k, place, code, k))
+    race = {"race_id": "r", "date": "2026-12-09", "discipline": "OBSTACLE", "distance": 4300}
+    rn = [{"num": n, "horse_key": k, "name": k, "weight": None} for n, k in ((1, "A"), (2, "B"), (3, "C"), (4, "Z"))]
+    res = lines.compute_lines(conn, race, rn)
+    assert not res["pairs"] and {frozenset((m["a"], m["b"])) for m in res["meetings"]} == {frozenset(p) for p in ((1, 2), (1, 3), (2, 3))}
+    assert res["with_history"] == [1, 2, 3]                       # Z (n°4) n'a aucune course connue
+    by = export.favorite_lines(1, res, {n: k for n, k in ((1, "A"), (2, "B"), (3, "C"), (4, "Z"))}, {})["by_num"]
+    assert by["2"]["status"] == "MET" and by["3"]["status"] == "MET" and by["4"]["status"] == "NO_DATA"
+
+
+def test_zoneturf_store_fills_missing_margin(conn):
+    from turf.collect import zoneturf
+    conn.execute("INSERT INTO hist_races(hist_id,date,hippodrome,name,discipline,distance) VALUES('h','2026-11-01','PAU','PRIX X','OBSTACLE',4300)")
+    conn.execute("INSERT INTO hist_results(hist_id,horse_key,place,code,margin) VALUES('h','A',4,'OK',NULL)")
+    hr = {"hist_id": "h", "date": "2026-11-01", "hippodrome": "PAU", "name": "PRIX X", "discipline": "OBSTACLE", "distance": 4300,
+          "going": None, "track_type": None, "field_size": 8, "prize": None}
+    zoneturf.store(conn, hr, [{"horse_key": "A", "name": "A", "place": 4, "code": "OK", "weight": None, "rk": None, "margin": 4.5}])
+    assert conn.execute("SELECT margin FROM hist_results WHERE horse_key='A'").fetchone()[0] == 4.5
+
+
+# ------------------------------------------------------------------ détection d'opportunités (bloc isolé)
+from turf import opportunity
+
+
+def test_cross_compare_common_opponents_plat(conn):
+    # C bat O1 de 2 L et O2 de 3 L ; F bat O1 de 0,5 L et O2 de 1 L (mêmes poids) => C meilleur d'environ 1,75 L
+    _hist(conn, "c1", "2026-05-01", "PLAT", 1600, [("C", 1, 57, None, 0.0), ("O1", 2, 57, None, 2.0)])
+    _hist(conn, "c2", "2026-04-01", "PLAT", 1600, [("C", 1, 57, None, 0.0), ("O2", 2, 57, None, 3.0)])
+    _hist(conn, "f1", "2026-05-10", "PLAT", 1600, [("F", 1, 57, None, 0.0), ("O1", 2, 57, None, 0.5)])
+    _hist(conn, "f2", "2026-04-10", "PLAT", 1600, [("F", 1, 57, None, 0.0), ("O2", 2, 57, None, 1.0)])
+    race = {"race_id": "r", "date": "2026-06-01", "discipline": "PLAT", "distance": 1600}
+    rr = [{"num": 1, "horse_key": "F", "name": "F", "weight": 57}, {"num": 2, "horse_key": "C", "name": "C", "weight": 57}]
+    c = opportunity.cross_compare(conn, race, rr, 1, [2])["2"]
+    assert c["n_common"] == 2 and c["verdict"] == "SUPERIEUR" and 1.2 < c["score"] < 2.3
+    # 4 kg de plus aujourd'hui pour C : l'avantage fond
+    rr[1]["weight"] = 61
+    c2 = opportunity.cross_compare(conn, race, rr, 1, [2])["2"]
+    assert c2["score"] == pytest.approx(c["score"] - 4 / lines.kg_per_length(1600), abs=0.01)
+
+
+def test_cross_compare_trot_recul_and_insufficient(conn):
+    _hist(conn, "a", "2026-05-01", "ATTELE", 2700, [("C", 1, None, 72.0, None), ("O", 2, None, 73.0, None)])
+    _hist(conn, "b", "2026-05-05", "ATTELE", 2700, [("F", 1, None, 72.5, None), ("O", 2, None, 73.0, None)])
+    race = {"race_id": "r", "date": "2026-06-01", "discipline": "ATTELE", "distance": 2700}
+    rr = [{"num": 1, "horse_key": "F", "name": "F", "extra_dist": 0}, {"num": 2, "horse_key": "C", "name": "C", "extra_dist": 25}]
+    c = opportunity.cross_compare(conn, race, rr, 1, [2])["2"]
+    assert c["n_common"] == 1 and c["verdict"] == "INSUFFISANT"          # un seul adversaire commun : pas de verdict
+    assert c["score"] == pytest.approx(0.5 - 25 * 75 / 2700, abs=0.01)    # +0,5 s/km moins le recul de 25 m
+
+
+def test_triggers_deferre_and_driver_change(conn):
+    for i, (shoes, jk, pos) in enumerate([("D4", "J1", 1), ("D4", "J1", 2), ("FERRE", "J1", 8), ("FERRE", "J2", 9)]):
+        rid = f"p{i}"
+        _mk_race(conn, rid, "ATTELE", 2700, date=f"2026-0{i + 1}-10")
+        conn.execute("INSERT INTO runners(race_id,num,horse_key,name,shoes,jockey,finish_pos) VALUES(?,?,?,?,?,?,?)", (rid, 1, "H", "H", shoes, jk, pos))
+    race = {"race_id": "t", "date": "2026-06-01", "discipline": "ATTELE", "hippodrome": "X"}
+    tr = opportunity.triggers(conn, race, [{"num": 1, "horse_key": "H", "name": "H", "shoes": "D4", "jockey": "J1"}])["1"]
+    f = next(t for t in tr if t["type"] == "FERRURE")
+    j = next(t for t in tr if t["type"] == "JOCKEY")
+    assert f["kind"] == "DEFERRE" and f["sign"] == 1 and f["n_same"] == 2 and f["top3_same"] == 2
+    assert j["from"] == "J2" and j["to"] == "J1" and j["sign"] == 1 and j["tandem"]["n"] == 3
+
+
+def test_opportunities_never_change_the_forecast(conn, tmp_path, monkeypatch):
+    synthetic.simulate(conn, "PLAT", days=15, races_per_day=3, predict_from=999, start="2026-11-01")
+    d = conn.execute("SELECT MAX(date) FROM races").fetchone()[0]
+    export.export_day(conn, d, out=tmp_path / "a", predict=False)
+    monkeypatch.setattr(opportunity, "analyse", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("boom")))
+    export.export_day(conn, d, out=tmp_path / "b", predict=False)          # une panne du bloc ne bloque pas la publication
+    ia = json.loads((tmp_path / "a" / "index.json").read_text())
+    for rr in ia["races"]:
+        ra = json.loads((tmp_path / "a" / "races" / f"{rr['race_id']}.json").read_text())
+        rb = json.loads((tmp_path / "b" / "races" / f"{rr['race_id']}.json").read_text())
+        key = lambda r: [(x["num"], round(x["p_win"], 9), x["rank"], x["role"]) for x in r["runners"]]
+        assert key(ra) == key(rb)                                          # mêmes probabilités, rang et rôles
+        assert rb["opportunities"] == {"error": "boom"}
+        o = ra["opportunities"]
+        assert 0 <= o["vulnerability"]["index"] <= 100 and o["vulnerability"]["level"] in ("solide", "à surveiller", "vulnérable")
+        assert o["profile"]["level"] in ("faible", "moyen", "élevé") and len(o["opportunities"]) <= 3
+        assert rr["vuln"] == o["vulnerability"]["index"]
+
+
+def test_value_adj_shrinks_with_risk():
+    assert opportunity.value_adj(None, 0.5, 1.0) is None
+    assert opportunity.value_adj(1.6, 0.0, 1.0) == pytest.approx(1.6)
+    assert opportunity.value_adj(1.6, 1.0, 1.0) == pytest.approx(1.3)
+    assert opportunity.value_adj(1.6, 0.0, 1.2) == pytest.approx(1.92)

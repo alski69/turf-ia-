@@ -272,7 +272,7 @@ def analyse(conn, race, rrows, out_runners, fav_lines):
     # composantes de vulnérabilité (0 = solide, 1 = fragile)
     comp, why = {}, []
     comp["market"], mk = _market_component(ref, out_runners, priced)
-    if mk and priced and mk["p_market"] and mk["p_model"] < mk["p_market"] * 0.8:
+    if mk and mk.get("p_market") and mk["p_model"] < mk["p_market"] * 0.8:
         why.append(f"notre modèle lui donne {round(100 * mk['p_model'])}% de chances contre {round(100 * mk['p_market'])}% pour le marché")
     rr = next((r for r in rrows if r["num"] == ref), {})
     items = mu.parse(rr.get("music"))

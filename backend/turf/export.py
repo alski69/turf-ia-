@@ -151,8 +151,8 @@ def export_day(conn, date_iso, out=None, predict=True, main=True):
                 exp = expert.analyse(conn, race, rrows, res["runners"], line_data)
             except Exception as e:
                 exp = {"error": str(e)}
-        opp = freeze.resolve(conn, race, "opportunities", opp, frozen, len(priced))
-        exp = freeze.resolve(conn, race, "expert", exp, frozen, len(priced))
+        opp = freeze.resolve(conn, race, "opportunities", opp, frozen, len(priced), n_total=len(res["runners"]))
+        exp = freeze.resolve(conn, race, "expert", exp, frozen, len(priced), n_total=len(res["runners"]))
         meta = {k: race[k] for k in ("race_id", "date", "reunion", "course", "hippodrome", "name", "discipline", "distance",
                                     "track_type", "going", "corde", "start_mode", "prize", "start_ts", "status", "source")}
         meta["weather"] = json.loads(race["weather_json"]) if race.get("weather_json") else None

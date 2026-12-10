@@ -723,7 +723,10 @@ def test_freeze_rules():
     r = {"race_id": "r", "status": "SCHEDULED", "start_ts": 2_000_000_000_000}
     assert freeze.reason_to_freeze(r, 0, 1_000_000_000_000) is None                       # pas de cotes, course pas partie : on attend
     assert freeze.reason_to_freeze(r, 2, 1_000_000_000_000) is None                       # moins de 3 cotes : on attend
-    assert freeze.reason_to_freeze(r, 3, 1_000_000_000_000) == "cotes"
+    assert freeze.reason_to_freeze(r, 3, 1_000_000_000_000) == "cotes"                    # sans effectif connu : seuil de 3
+    assert freeze.reason_to_freeze(r, 14, 1_000_000_000_000, n_total=15) is None           # 14 cotes sur 15 : on attend
+    assert freeze.reason_to_freeze(r, 15, 1_000_000_000_000, n_total=15) == "cotes"       # tous cotés : on fige
+    assert freeze.reason_to_freeze(r, 14, 2_000_000_000_001, n_total=15) == "depart"      # parti sans la dernière cote
     assert freeze.reason_to_freeze(r, 0, 2_000_000_000_001) == "depart"                   # parti sans cotes : figé au départ
     assert freeze.reason_to_freeze({**r, "status": "SETTLED"}, 0, 1_000_000_000_000) == "depart"
 

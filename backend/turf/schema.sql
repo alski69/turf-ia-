@@ -65,3 +65,10 @@ CREATE TABLE IF NOT EXISTS race_metrics(
 CREATE TABLE IF NOT EXISTS model_state(
   discipline TEXT NOT NULL, key TEXT NOT NULL, value TEXT,
   PRIMARY KEY(discipline, key));
+
+-- Blocs « figés » : analyse des favoris (méthode experte + tournoi) et opportunités, enregistrés à la 1re publication
+-- où les cotes sont connues, puis réaffichés tels quels (les variations de cotes ultérieures ne les modifient plus).
+CREATE TABLE IF NOT EXISTS frozen_blocks(
+  race_id TEXT NOT NULL, kind TEXT NOT NULL,      -- kind : expert | opportunities
+  payload TEXT NOT NULL, frozen_at TEXT, reason TEXT, odds_count INTEGER,
+  PRIMARY KEY(race_id, kind));

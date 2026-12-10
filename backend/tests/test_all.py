@@ -612,6 +612,7 @@ def test_opportunities_never_change_the_forecast(conn, tmp_path, monkeypatch):
     synthetic.simulate(conn, "PLAT", days=15, races_per_day=3, predict_from=999, start="2026-11-01")
     d = conn.execute("SELECT MAX(date) FROM races").fetchone()[0]
     export.export_day(conn, d, out=tmp_path / "a", predict=False)
+    conn.execute("DELETE FROM frozen_blocks"); conn.commit()                 # sinon le bloc figé serait simplement republié
     monkeypatch.setattr(opportunity, "analyse", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("boom")))
     export.export_day(conn, d, out=tmp_path / "b", predict=False)          # une panne du bloc ne bloque pas la publication
     ia = json.loads((tmp_path / "a" / "index.json").read_text())
@@ -712,3 +713,65 @@ def test_expert_vincennes_lengths_and_synthesis(conn):
     assert len(sy["favorites"]) == 1 and sy["favorites"][0]["num"] == res["runners"][0]["num"]
     assert len(sy["podium"]) == 3 and {"distance", "surface", "hippodrome", "human", "beat", "lost", "tournament_rank"} <= set(sy["favorites"][0])
     assert not any(f["excluded"] for f in e["favorites"])            # contrôle affiché, plus d'exclusion
+
+
+# ------------------------------------------------------------------ blocs figés (méthode experte + opportunités)
+from turf import freeze
+
+
+def test_freeze_rules():
+    r = {"race_id": "r", "status": "SCHEDULED", "start_ts": 2_000_000_000_000}
+    assert freeze.reason_to_freeze(r, 0, 1_000_000_000_000) is None                       # pas de cotes, course pas partie : on attend
+    assert freeze.reason_to_freeze(r, 2, 1_000_000_000_000) is None                       # moins de 3 cotes : on attend
+    assert freeze.reason_to_freeze(r, 3, 1_000_000_000_000) == "cotes"
+    assert freeze.reason_to_freeze(r, 0, 2_000_000_000_001) == "depart"                   # parti sans cotes : figé au départ
+    assert freeze.reason_to_freeze({**r, "status": "SETTLED"}, 0, 1_000_000_000_000) == "depart"
+
+
+def test_freeze_keeps_first_block_and_ignores_errors(conn):
+    race = {"race_id": "r1", "status": "SCHEDULED", "start_ts": 2_000_000_000_000}
+    a = freeze.resolve(conn, race, "expert", {"top3": [1, 2, 3]}, {}, 3)
+    assert a["frozen"]["reason"] == "cotes" and a["frozen"]["odds_count"] == 3
+    # publication suivante : le bloc calculé a changé, mais on republie le bloc figé
+    b = freeze.resolve(conn, race, "expert", {"top3": [9, 8, 7]}, freeze.load(conn, "r1"), 5)
+    assert b["top3"] == [1, 2, 3] and b["frozen"] == a["frozen"]
+    # une erreur n'est jamais figée ; sans cotes on attend
+    assert freeze.resolve(conn, race, "opportunities", {"error": "boom"}, {}, 9) == {"error": "boom"}
+    assert "opportunities" not in freeze.load(conn, "r1")
+    w = freeze.resolve(conn, race, "opportunities", {"x": 1}, {}, 1)
+    assert w["frozen"] is None and "opportunities" not in freeze.load(conn, "r1")
+
+
+def test_export_freezes_blocks_and_odds_changes_no_longer_move_them(conn, tmp_path):
+    synthetic.simulate(conn, "ATTELE", days=10, races_per_day=3, predict_from=999, start="2026-11-01")
+    d = conn.execute("SELECT MAX(date) FROM races").fetchone()[0]
+    rid = conn.execute("SELECT race_id FROM races WHERE date=? ORDER BY course LIMIT 1", (d,)).fetchone()[0]
+    conn.execute("UPDATE races SET status='SCHEDULED', start_ts=?  WHERE race_id=?", (4_000_000_000_000, rid))
+    conn.execute("UPDATE runners SET finish_pos=NULL, odds=NULL WHERE race_id=?", (rid,))
+    conn.commit()
+    read = lambda out: json.loads((out / "races" / f"{rid}.json").read_text())
+    # 1) pas de cotes, course à venir : rien n'est figé
+    export.export_day(conn, d, out=tmp_path / "a", predict=False)
+    r0 = read(tmp_path / "a")
+    assert r0["expert"]["frozen"] is None and r0["opportunities"]["frozen"] is None
+    # 2) les cotes arrivent : les deux blocs sont figés sur ce relevé
+    nums = [x["num"] for x in r0["runners"]]
+    for i, n in enumerate(sorted(nums)):
+        conn.execute("UPDATE runners SET odds=? WHERE race_id=? AND num=?", (2.0 + i, rid, n))
+    conn.commit()
+    export.export_day(conn, d, out=tmp_path / "b", predict=False)
+    r1 = read(tmp_path / "b")
+    assert r1["expert"]["frozen"]["reason"] == "cotes" and r1["opportunities"]["frozen"]["reason"] == "cotes"
+    assert [f["num"] for f in r1["expert"]["favorites"]] == sorted(nums)[:3]
+    # 3) cotes totalement inversées (nouveau favori) : les blocs figés ne bougent pas, nos probabilités oui
+    for i, n in enumerate(sorted(nums)):
+        conn.execute("UPDATE runners SET odds=? WHERE race_id=? AND num=?", (50.0 - i, rid, n))
+    conn.commit()
+    conn.close()
+    conn2 = db.connect(tmp_path / "t.sqlite")                              # nouvelle connexion : le gel survit
+    export.export_day(conn2, d, out=tmp_path / "c", predict=False)
+    r2 = read(tmp_path / "c")
+    assert r2["expert"] == r1["expert"] and r2["opportunities"] == r1["opportunities"]
+    assert r2["runners"][0]["odds"] != r1["runners"][0]["odds"]             # les cotes affichées ailleurs, elles, sont à jour
+    idx = json.loads((tmp_path / "c" / "index.json").read_text())
+    assert next(x for x in idx["races"] if x["race_id"] == rid)["vuln"] == r1["opportunities"]["vulnerability"]["index"]

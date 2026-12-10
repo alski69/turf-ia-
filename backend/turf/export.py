@@ -1,7 +1,7 @@
 """Export JSON statique consommé par la PWA (hébergée gratuitement sur GitHub Pages)."""
 from __future__ import annotations
 import json, pathlib, datetime as dt
-from . import db, engine, config, music, opportunity, expert
+from . import db, engine, config, music, opportunity, expert, freeze
 from .features import trainer_context, race_inputs
 
 
@@ -137,15 +137,22 @@ def export_day(conn, date_iso, out=None, predict=True, main=True):
                          "ref_odds": fav["odds"] if fav else None, **fl}
             for d in res["runners"]:
                 d["vs_fav"] = "REF" if d["num"] == ref_num else (fl["by_num"].get(str(d["num"])) or {}).get("status")
-        # détection d'opportunités : bloc isolé, en lecture seule (n'altère ni probabilités, ni classement, ni rôles)
-        try:
-            opp = opportunity.analyse(conn, race, rrows, res["runners"], fav_lines)
-        except Exception as e:                                    # jamais bloquant pour la publication
-            opp = {"error": str(e)}
-        try:                                                      # méthode experte : bloc séparé, lecture seule
-            exp = expert.analyse(conn, race, rrows, res["runners"], line_data)
-        except Exception as e:
-            exp = {"error": str(e)}
+        # blocs qui dépendent du favori du marché : figés à la 1re publication où les cotes sont connues (voir freeze.py)
+        frozen = freeze.load(conn, rid)
+        opp = frozen.get("opportunities")
+        if opp is None:
+            try:                                                  # opportunités : bloc isolé, en lecture seule
+                opp = opportunity.analyse(conn, race, rrows, res["runners"], fav_lines)
+            except Exception as e:                                # jamais bloquant pour la publication
+                opp = {"error": str(e)}
+        exp = frozen.get("expert")
+        if exp is None:
+            try:                                                  # méthode experte : bloc séparé, lecture seule
+                exp = expert.analyse(conn, race, rrows, res["runners"], line_data)
+            except Exception as e:
+                exp = {"error": str(e)}
+        opp = freeze.resolve(conn, race, "opportunities", opp, frozen, len(priced))
+        exp = freeze.resolve(conn, race, "expert", exp, frozen, len(priced))
         meta = {k: race[k] for k in ("race_id", "date", "reunion", "course", "hippodrome", "name", "discipline", "distance",
                                     "track_type", "going", "corde", "start_mode", "prize", "start_ts", "status", "source")}
         meta["weather"] = json.loads(race["weather_json"]) if race.get("weather_json") else None

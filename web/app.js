@@ -208,6 +208,14 @@ function chainLine(c, mine) {
 // ------------------------------------------------------------------ vue course
 // ------------------------------------------------------------------ méthode experte (bloc séparé, lecture seule)
 const rt = x => x && x.n ? `${x.top3}/${x.n} dans les 3` : "jamais";
+// bloc figé (méthode experte, opportunités) : indique à quel moment il a été figé, ou qu'on attend les cotes
+function freezeTag(x) {
+  const f = x && x.frozen;
+  if (!f) return '<div class="mut frz">⏳ Pas encore figé : il le sera dès que les cotes sont connues.</div>';
+  let h = "";
+  try { h = new Date(f.at).toLocaleTimeString("fr-FR", {hour: "2-digit", minute: "2-digit", timeZone: "Europe/Paris"}).replace(":", "h"); } catch (e) {}
+  return `<div class="mut frz">🔒 Figé à ${esc(h)}${f.reason === "depart" ? " (au départ : cotes non relevées avant)" : ` (${f.odds_count} cotes connues)`} : les cotes qui suivent ne le modifient plus.</div>`;
+}
 const lg = x => x.gap_L == null || x.gap_L === 0 ? "écart inconnu" : x.capped ? "plus de 6 L" : `${Math.abs(x.gap_L).toLocaleString("fr-FR")} L`;
 const HIPPO = {ok: ["ok", "✔", "même hippodrome"], vincennes: ["ok", "✔", "Vincennes"], "équivalent": ["fav", "≈", "piste comparable"], aucune: ["ko", "✖", "aucune référence"]};
 function expertSynth(e) {
@@ -230,7 +238,7 @@ function expertBlock(r, full) {
   const e = r.expert;
   if (!e || e.error || !e.ranking) return "";
   const src = e.source === "model" ? "pas de cotes : nos 3 premiers servent de favoris" : `${e.favorites.length} favori${e.favorites.length > 1 ? "s" : ""} du marché`;
-  let html = `<div class="vsbox exp"><b>🏇 Méthode experte <span class="mut">(${src})</span></b>`;
+  let html = `<div class="vsbox exp"><b>🏇 Méthode experte <span class="mut">(${src})</span></b>${freezeTag(e)}`;
   if (full) html += e.favorites.map(f => {
     const h = HIPPO[f.reference.coherence] || HIPPO.aucune, R = f.reference;
     const ref = R.same_track.n ? R.same_track : R.vincennes && R.vincennes.n ? R.vincennes : R.equivalent;
@@ -265,7 +273,7 @@ function oppBlock(r, full) {
   const nm = n => { const x = (r.runners || []).find(h => h.num === n); return x ? esc(x.name) : ""; };
   const opps = (o.opportunities || []).map(p => `<div class="pk"><span class="num">${p.num}</span> <b>${esc(p.name)}</b>${p.odds ? ` <span class="cote">${cote(p.odds)}</span>` : ""}${p.value_adj ? ` <span class="mut">valeur ${p.value_adj.toFixed(2)}</span>` : ""}
       <div class="mut">${p.reasons.map(esc).join(" · ")}</div></div>`).join("");
-  let html = `<div class="vsbox opp"><b>🎯 Opportunités <span class="mut">(expérimental)</span></b>
+  let html = `<div class="vsbox opp"><b>🎯 Opportunités <span class="mut">(expérimental)</span></b>${freezeTag(o)}
     <div>${o.ref.kind === "market" ? "Favori" : "Notre n°1"} <span class="num">${o.ref.num}</span> <b>${esc(o.ref.name || "")}</b> : <span class="vs ${cls}">${esc(v.level)} · ${v.index}/100</span></div>
     ${v.reasons.length ? `<div class="mut">${v.reasons.map(esc).join(" · ")}</div>` : ""}
     <div class="mut">Course : risque ${esc(o.profile.level)}${Object.keys(o.profile.parts || {}).length ? " (" + Object.keys(o.profile.parts).map(k => k.replace("_", " ")).join(", ") + ")" : ""}</div>

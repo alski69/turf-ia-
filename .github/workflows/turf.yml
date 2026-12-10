@@ -53,7 +53,7 @@ jobs:
           MODE="${{ needs.gate.outputs.mode }}"
           python -m turf.cli "$MODE" $( [ "$MODE" = backfill ] && echo "--days 45" ) $( [ "$MODE" = zebackfill ] && echo "--days 21" ) $( [ "$MODE" = ztlines ] && echo "--minutes 100" )
       - name: Sauvegarder la base (1 seul commit orphelin = pas de croissance de l'historique git)
-        if: needs.gate.outputs.mode != 'odds'      # le rafraîchissement horaire des cotes ne modifie rien de durable
+        # y compris après le rafraîchissement horaire des cotes : il fige désormais les blocs « méthode experte » et « opportunités »
         run: |
           python - <<'PY'
           import sqlite3; c=sqlite3.connect("data/turf.sqlite"); c.execute("PRAGMA wal_checkpoint(TRUNCATE)"); c.close()

@@ -494,30 +494,31 @@ def test_programme_keeps_steeplechase_races():
     assert [(r["course"], r["discipline"]) for r in races] == [(4, "OBSTACLE"), (5, "OBSTACLE"), (7, "OBSTACLE")]
 
 
-def test_odds_do_not_change_probabilities(conn):
+def test_odds_back_in_the_model(conn):
     from turf import disciplines
-    assert all("market" not in s["weights"] for s in disciplines.SPECS.values())
+    assert all("market" in s["weights"] for s in disciplines.SPECS.values())
     synthetic.simulate(conn, "PLAT", days=6, races_per_day=2, predict_from=99, start="2025-03-01", reunion=1)
     rid = conn.execute("SELECT race_id FROM races ORDER BY date DESC, course LIMIT 1").fetchone()[0]
+    conn.execute("UPDATE runners SET odds = 2.0 + num WHERE race_id=?", (rid,))
     a = engine.analyse_race(conn, rid, store=False, use_gbm=False)
-    conn.execute("UPDATE runners SET odds = 100.0 / num WHERE race_id=?", (rid,))      # cotes complètement changées
+    conn.execute("UPDATE runners SET odds = 100.0 / num WHERE race_id=?", (rid,))      # cotes inversées
     b = engine.analyse_race(conn, rid, store=False, use_gbm=False)
     pa, pb = ({d["num"]: d["p_win"] for d in x["runners"]} for x in (a, b))
-    assert pa == pytest.approx(pb)                                    # probabilités identiques : la cote n'y entre plus
-    # mais la cote sert toujours aux badges : le seul autorisé à changer
-    assert any(d["role"] in ("OUTSIDER", "TOCARD", "BASE", None) for d in b["runners"])
+    assert pa != pytest.approx(pb)                                    # la cote participe de nouveau aux probabilités
+    nums = sorted(pa); hi, lo = nums[-1], nums[0]
+    assert pb[hi] / pb[lo] > pa[hi] / pa[lo]                          # le cheval devenu favori gagne en probabilité
 
 
-def test_old_market_weight_in_db_is_ignored(conn):
-    db.set_state(conn, "PLAT", "weights", {"market": 2.0, "form": 0.9})
+def test_learned_weight_of_unknown_variable_is_ignored(conn):
+    db.set_state(conn, "PLAT", "weights", {"obsolete": 2.0, "form": 0.9, "market": 0.3})
     w = engine.get_weights(conn, "PLAT")
-    assert "market" not in w and w["form"] == 0.9
+    assert "obsolete" not in w and w["form"] == 0.9 and w["market"] == 0.3
 
 
 def test_gbm_with_old_feature_count_is_ignored(conn, tmp_path, monkeypatch):
     import gzip, pickle, types
-    # modèle entraîné avec une colonne de trop (l'ancienne variable « market »)
-    Old = lambda: types.SimpleNamespace(n_features_in_=len(engine.feature_names("PLAT")) + 4)
+    # modèle entraîné sans la cote (une colonne de moins) : ignoré jusqu'au prochain entraînement
+    Old = lambda: types.SimpleNamespace(n_features_in_=len(engine.feature_names("PLAT")) + 2)
     (tmp_path / "models").mkdir(exist_ok=True)
     with gzip.open(tmp_path / "models" / "PLAT.pkl.gz", "wb") as f:
         pickle.dump(Old(), f)
@@ -638,3 +639,76 @@ def test_vulnerability_with_partial_odds():
     out = [{"num": i, "p_win": p, "rank": i, "odds": (3.0 if i == 2 else None)} for i, p in ((1, 0.4), (2, 0.3), (3, 0.2), (4, 0.1))]
     c, mk = opportunity._market_component(2, out, True)
     assert "p_market" not in mk and 0 <= c <= 1
+
+
+# ------------------------------------------------------------------ méthode experte (3 favoris + tournoi)
+from turf import expert
+
+
+def test_expert_reference_and_coherence():
+    race = {"discipline": "PLAT", "distance": 1600, "hippodrome": "LONGCHAMP", "track_type": "HERBE"}
+    h = [{"discipline": "PLAT", "distance": 1800, "hippodrome": "CHANTILLY", "track_type": "HERBE", "place": 2, "code": "OK", "date": "2026-05-01"},
+         {"discipline": "PLAT", "distance": 2400, "hippodrome": "LONGCHAMP", "track_type": "HERBE", "place": 1, "code": "OK", "date": "2026-04-01"}]
+    r = expert.references(h, race)
+    assert r["has_reference"] and r["coherence"] == "équivalent" and r["equivalent"]["top3"] == 1   # 2400 m : hors ±300 m
+    h[0]["track_type"] = "PSF"                                       # autre type de piste : plus une référence
+    assert not expert.references(h, race)["has_reference"]
+
+
+def test_bradley_terry_follows_duels():
+    prior = {1: 0.25, 2: 0.25, 3: 0.25, 4: 0.25}
+    duels = [(1, 2, 0.9), (1, 3, 0.9), (1, 4, 0.9), (2, 3, 0.5), (2, 4, 0.5)]
+    p = expert.bradley_terry([1, 2, 3, 4], duels, prior)
+    assert abs(sum(p.values()) - 1) < 1e-6 and max(p, key=p.get) == 1
+
+
+def test_expert_lines_beat_model_and_exclusion(conn):
+    synthetic.simulate(conn, "PLAT", days=12, races_per_day=3, predict_from=999, start="2026-11-01")
+    rid = conn.execute("SELECT race_id FROM races ORDER BY date DESC, course LIMIT 1").fetchone()[0]
+    res = engine.analyse_race(conn, rid, store=False, use_gbm=False)
+    from turf.features import race_inputs
+    race, rrows = race_inputs(conn, rid)
+    for i, d in enumerate(sorted(res["runners"], key=lambda d: d["num"])):
+        d["odds"] = 2.0 + i
+    e = expert.analyse(conn, race, rrows, res["runners"], {"pairs": [], "chains": []})
+    assert [f["num"] for f in e["favorites"]] == sorted(d["num"] for d in res["runners"])[:3]
+    assert len(e["top3"]) == 3 and abs(sum(x["p"] for x in e["ranking"]) - 1) < 1e-3
+    assert not set(e["top3"]) & {f["num"] for f in e["favorites"] if f["excluded"]}
+    # une ligne directe nette donne l'avantage au duel
+    a, b = e["favorites"][0]["num"], e["favorites"][1]["num"]
+    pl, ev = expert.duel_lines(b, a, {"pairs": [{"a": b, "b": a, "edge_a": 3.0, "unit": "L", "date": race["date"], "hippodrome": "X", "dist": 1600}]}, race["date"])
+    assert pl > 0.85 and ev[0]["type"] == "directe"
+    # un seul cheval coté : la méthode s'applique avec ce seul favori
+    for d in res["runners"]:
+        d["odds"] = None
+    res["runners"][-1]["odds"] = 1.8
+    e1 = expert.analyse(conn, race, rrows, res["runners"], {})
+    assert e1["source"] == "market" and [f["num"] for f in e1["favorites"]] == [res["runners"][-1]["num"]] and len(e1["top3"]) == 3
+    # aucune cote : nos 3 premiers servent de favoris
+    res["runners"][-1]["odds"] = None
+    e0 = expert.analyse(conn, race, rrows, res["runners"], {})
+    assert e0["source"] == "model" and [f["num"] for f in e0["favorites"]] == [d["num"] for d in sorted(res["runners"], key=lambda d: d["rank"])][:3]
+
+
+def test_expert_vincennes_lengths_and_synthesis(conn):
+    race = {"discipline": "ATTELE", "distance": 2700, "hippodrome": "ENGHIEN", "track_type": None}
+    h = [{"discipline": "ATTELE", "distance": 2850, "hippodrome": "VINCENNES", "place": 1, "code": "OK", "date": "2026-05-01"}]
+    r = expert.references(h, race)
+    assert r["coherence"] == "vincennes" and r["checks"]["distance"] and r["checks"]["surface"] is None
+    assert expert.to_lengths(0.36, "s") == 2.0 and expert.to_lengths(-1.25, "L") == -1.2
+    # écart vu du favori : il a fini derrière de 0,54 s -> -3 longueurs
+    _, ev = expert.duel_lines(1, 2, {"pairs": [{"a": 2, "b": 1, "edge_a": 0.54, "unit": "s", "date": "2026-05-01", "hippodrome": "X", "dist": 2700}]}, "2026-06-01")
+    assert ev[0]["edge_L"] == -3.0
+    synthetic.simulate(conn, "ATTELE", days=10, races_per_day=3, predict_from=999, start="2026-11-01")
+    rid = conn.execute("SELECT race_id FROM races ORDER BY date DESC, course LIMIT 1").fetchone()[0]
+    res = engine.analyse_race(conn, rid, store=False, use_gbm=False)
+    from turf.features import race_inputs
+    race, rrows = race_inputs(conn, rid)
+    res["runners"][0]["odds"] = 1.5                                   # un seul grand favori
+    for d in res["runners"][1:]:
+        d["odds"] = None
+    e = expert.analyse(conn, race, rrows, res["runners"], {})
+    sy = e["synthesis"]
+    assert len(sy["favorites"]) == 1 and sy["favorites"][0]["num"] == res["runners"][0]["num"]
+    assert len(sy["podium"]) == 3 and {"distance", "surface", "hippodrome", "human", "beat", "lost", "tournament_rank"} <= set(sy["favorites"][0])
+    assert not any(f["excluded"] for f in e["favorites"])            # contrôle affiché, plus d'exclusion

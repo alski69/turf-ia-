@@ -1,7 +1,7 @@
 """Export JSON statique consommé par la PWA (hébergée gratuitement sur GitHub Pages)."""
 from __future__ import annotations
 import json, pathlib, datetime as dt
-from . import db, engine, config, music, opportunity, expert
+from . import db, engine, config, music, opportunity, expert, outsider
 from .features import trainer_context, race_inputs
 
 
@@ -88,6 +88,10 @@ def export_day(conn, date_iso, out=None, predict=True, main=True):
     out = pathlib.Path(out or config.EXPORT_DIR)
     ids = db.rows(conn, "SELECT race_id FROM races WHERE date=? ORDER BY reunion, course", (date_iso,))
     summary = []
+    try:
+        calib = outsider.calibration(conn, real_race_ids(conn))
+    except Exception:
+        calib = {"base": {"n": 0}, "by_min": {}}
     for r in ids:
         rid = r["race_id"]
         n = conn.execute("SELECT COUNT(*) FROM runners WHERE race_id=? AND status='PARTANT'", (rid,)).fetchone()[0]
@@ -106,6 +110,7 @@ def export_day(conn, date_iso, out=None, predict=True, main=True):
         trainers = trainer_context(conn, race, rrows)
         names = {x["num"]: x["name"] for x in rrows}
         line_data = res.get("line_data") or {}
+        zmap = {d["num"]: dict(d.get("z") or {}) for d in res["runners"]}
         for d in res["runners"]:
             d["finish_pos"] = actual.get(d["num"]); d["post_mortem"] = pm.get(d["num"])
             d.pop("z", None)
@@ -146,6 +151,10 @@ def export_day(conn, date_iso, out=None, predict=True, main=True):
             exp = expert.analyse(conn, race, rrows, res["runners"], line_data)
         except Exception as e:
             exp = {"error": str(e)}
+        try:                                                      # outsiders : bloc séparé, lecture seule, taux MESURÉS sur nos courses réelles
+            outs = outsider.analyse(race, res["runners"], zmap, info, fav_lines, calib)
+        except Exception as e:
+            outs = {"status": "error", "error": str(e)}
         meta = {k: race[k] for k in ("race_id", "date", "reunion", "course", "hippodrome", "name", "discipline", "distance",
                                     "track_type", "going", "corde", "start_mode", "prize", "start_ts", "status", "source")}
         meta["weather"] = json.loads(race["weather_json"]) if race.get("weather_json") else None
@@ -153,7 +162,7 @@ def export_day(conn, date_iso, out=None, predict=True, main=True):
         meta["favorite"] = fav
         meta["odds_count"] = len(priced)
         _write(out / "races" / f"{rid}.json", {**meta, "runners": res["runners"], "lines_by_horse": lines_by_horse,
-                                                "fav_lines": fav_lines, "opportunities": opp, "expert": exp,
+                                                "fav_lines": fav_lines, "opportunities": opp, "expert": exp, "outsiders": outs,
                                                 "lines": [],           # compat. anciennes versions de l'app (ne plus l'utiliser)
                                                 "model": res["model"]})
         top = res["runners"][:3]

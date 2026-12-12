@@ -258,6 +258,25 @@ function trigTxt(t) {
   }
   return `${st} nouveau ${esc(t.who)} : ${esc(t.to)} (avant ${esc(t.from)}) · ensemble : ${t.tandem.top3}/${t.tandem.n} dans les 3 · forme 90 j : ${t.form90.top3}/${t.form90.n}`;
 }
+// ------------------------------------------------------------------ outsiders (bloc séparé : taux MESURÉS, jamais promis)
+const pc = x => x == null ? "?" : Math.round(x * 100) + " %";
+function outsiderBlock(r) {
+  const o = r.outsiders;
+  if (!o || o.status === "error") return "";
+  if (o.status === "no_odds") return `<div class="vsbox out"><b>💎 Outsiders</b><div class="mut">${esc(o.note)}</div></div>`;
+  const base = o.base && o.base.n ? `Référence : sur ${o.base.n} outsiders (cote 8 à 25) de nos courses réelles, ${pc(o.base.placed_rate)} ont fini dans les 3 premiers et ${pc(o.base.win_rate)} ont gagné.` : "";
+  if (!(o.candidates || []).length)
+    return `<div class="vsbox out"><b>💎 Outsiders</b><div class="mut">Aucun outsider ne réunit au moins ${o.min_score} signaux sur ${o.max_score} : mieux vaut ne pas en jouer ici.</div><div class="mut">${base}</div></div>`;
+  const rows = o.candidates.map(c => {
+    const m = c.measured || {};
+    const meas = m.enough ? `<span class="ok">${pc(m.placed_rate)} placés</span> <span class="mut">(mesuré sur ${m.n} cas, entre ${pc(m.lo)} et ${pc(m.hi)} · ${pc(m.win_rate)} gagnent)</span>`
+      : `<span class="mut">échantillon trop petit pour mesurer (${m.n || 0} cas)</span>`;
+    return `<div class="pk"><span class="num">${c.num}</span> <b>${esc(c.name)}</b> <span class="cote">${cote(c.odds)}</span> <span class="pill OUTSIDER">${c.score}/${o.max_score} signaux</span>
+      <div>${meas}</div><div class="mut">✔ ${c.signals.map(esc).join(" · ")}</div>${c.bonus.length ? `<div class="mut">➕ ${c.bonus.map(esc).join(" · ")}</div>` : ""}</div>`;
+  }).join("");
+  return `<div class="vsbox out"><b>💎 Outsiders <span class="mut">(expérimental)</span></b>${rows}
+    <div class="mut">${base} Aucun outsider n'est sûr : ces taux sont ceux réellement observés, pas une promesse. Plutôt à jouer placé.</div></div>`;
+}
 function oppBlock(r, full) {
   const o = r.opportunities;
   if (!o || o.error || !o.vulnerability) return "";
@@ -300,7 +319,7 @@ async function detailImpl(id) {
     <div class="card"><div class="big">${esc(r.name || id)}</div>
       <div class="mut">${esc(r.hippodrome)} · ${dist(r.distance)} · ${LABEL[r.discipline] || ""} · ${esc(r.going || "")} ${r.start_mode && r.start_mode !== "NA" ? "· " + esc(r.start_mode.toLowerCase()) : ""}</div>
       <div class="mut">Modèle ${esc(r.model && r.model.version)} · mélange GBM ${Math.round(((r.model && r.model.gbm_alpha) || 0) * 100)}%</div>
-      <div class="mut">Touchez un cheval pour voir sa musique, son entraîneur et ses lignes.</div></div>` + (expertBlock(r, true) ? `<div class="card">${expertBlock(r, true)}</div>` : "") + (oppBlock(r, true) ? `<div class="card">${oppBlock(r, true)}</div>` : "") +
+      <div class="mut">Touchez un cheval pour voir sa musique, son entraîneur et ses lignes.</div></div>` + (expertBlock(r, true) ? `<div class="card">${expertBlock(r, true)}</div>` : "") + (oppBlock(r, true) ? `<div class="card">${oppBlock(r, true)}</div>` : "") + (outsiderBlock(r) ? `<div class="card">${outsiderBlock(r)}</div>` : "") +
     runners.map(x => `<div class="card runner" data-num="${x.num}" role="button" tabindex="0">
       <div class="row"><span class="num">${x.num}</span><b class="sp">${esc(x.name)}</b> ${shoeMini(x, r.discipline)}
         ${x.role ? `<span class="pill ${x.role}">${x.role}</span>` : ""}
@@ -470,7 +489,7 @@ async function reunionDetail(app, k) {
         <div class="mut">${dist(r.distance)} · ${LABEL[r.discipline] || ""} · ${esc(r.going || "")} · ${all.length} partants</div>
         ${r.source === "ZETURF" ? '<div class="vsbox warn">Course hors PMU (programme ZEturf) : <b>pronostic indicatif</b> (musique, poids, corde, âge, et lignes quand les chevaux se sont déjà croisés dans nos arrivées recueillies). Historique encore court : « Aucune ligne » signifie ici qu\'on ne les a pas vus ensemble. Pas de cotes.</div>' : ""}
         ${arrBlock}
-        <div class="vsbox"><b>Notre pronostic${r.source === "ZETURF" ? " (indicatif)" : ""}</b>${pick}</div>${refLine}${tops}${expertBlock(r, false)}${oppBlock(r, false)}
+        <div class="vsbox"><b>Notre pronostic${r.source === "ZETURF" ? " (indicatif)" : ""}</b>${pick}</div>${refLine}${tops}${expertBlock(r, false)}${oppBlock(r, false)}${outsiderBlock(r)}
         <table class="partants"><tr><th>N°</th><th>Cheval · jockey · musique</th><th>Cote</th><th>Conf.</th></tr>
         ${rs.map(x => `<tr class="rrow" data-id="${esc(r.race_id)}" data-num="${x.num}"><td><span class="num">${x.num}</span></td>
           <td><b>${esc(x.name)}</b>${favTag(x)} ${shoeMini(x, r.discipline)}${x.role ? ` <span class="pill ${x.role}">${x.role}</span>` : ""}<div class="mut">${esc(x.jockey || "")}</div>${vsChip(x, fl)}<div class="mut mus">${esc(x.music || "")}</div></td>

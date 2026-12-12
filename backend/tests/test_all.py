@@ -712,3 +712,21 @@ def test_expert_vincennes_lengths_and_synthesis(conn):
     assert len(sy["favorites"]) == 1 and sy["favorites"][0]["num"] == res["runners"][0]["num"]
     assert len(sy["podium"]) == 3 and {"distance", "surface", "hippodrome", "human", "beat", "lost", "tournament_rank"} <= set(sy["favorites"][0])
     assert not any(f["excluded"] for f in e["favorites"])            # contrôle affiché, plus d'exclusion
+
+
+def test_outsider_block_requires_several_signals_and_reports_measured_rates():
+    from turf import outsider
+    z_good = {"rk_best": 1, "place_rate": 1, "dist_apt": 1, "trainer_rate": 1}
+    runners = [{"num": 1, "name": "FAV", "odds": 2.5, "rank": 1, "p_win": .3},
+               {"num": 2, "name": "BON OUTSIDER", "odds": 12.0, "rank": 4, "p_win": .12, "odds_trend": "down"},
+               {"num": 3, "name": "FAUTIF", "odds": 14.0, "rank": 5, "p_win": .12, "odds_trend": "down"},
+               {"num": 4, "name": "PAUVRE", "odds": 20.0, "rank": 9, "p_win": .02}]
+    zmap = {2: z_good, 3: {**z_good, "dq_rate": -1.0}, 4: {}}
+    calib = {"base": {"n": 100, "placed_rate": .2, "win_rate": .05}, "by_min": {7: {"n": 40, "placed_rate": .3, "lo": .2, "hi": .45, "win_rate": .05}}}
+    out = outsider.analyse({}, runners, zmap, {}, None, calib)
+    assert out["status"] == "ok" and [c["num"] for c in out["candidates"]] == [2]        # le fautif est écarté (veto), le pauvre manque de signaux
+    c = out["candidates"][0]
+    assert c["score"] == 7 and c["measured"]["enough"] and c["measured"]["placed_rate"] == .3
+    assert outsider.analyse({}, [{**r, "odds": None} for r in runners], zmap, {}, None, calib)["status"] == "no_odds"
+    lo, hi = outsider.wilson(30, 100)
+    assert 0.2 < lo < 0.3 < hi < 0.4

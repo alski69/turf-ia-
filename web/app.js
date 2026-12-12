@@ -451,6 +451,9 @@ function vsDetail(v, fl) {
   const dir = v.status === "BEAT_DIRECT" ? "beat" : "lost";
   return (v.direct || []).map(o => oppLine(o, dir)).join("") + (v.indirect || []).map(c => chainLine(c, v.status === "BEAT_INDIRECT" ? "a" : "x")).join("");
 }
+// raisons du pronostic, visibles sans ouvrir la fiche : points forts (vert) et points faibles (rouge)
+const why = x => (x.pros || []).length || (x.cons || []).length
+  ? `<div class="why">${(x.pros || []).length ? `<span class="ok">+ ${(x.pros || []).map(esc).join(" · ")}</span>` : ""}${(x.cons || []).length ? ` <span class="neg">− ${(x.cons || []).map(esc).join(" · ")}</span>` : ""}</div>` : "";
 const SORTS = {num: "N°", rank: "Pronostic", odds: "Cote"};
 async function reunionDetail(app, k) {
   const list = state.index.races.filter(r => String(r.reunion) === String(k));
@@ -473,7 +476,7 @@ async function reunionDetail(app, k) {
       const all = r.runners || [], rs = [...all].sort(cmp), fl = r.fav_lines;
       const top = [...all].sort((a, b) => (a.rank || 99) - (b.rank || 99)).slice(0, 3);
       const pick = top.map((x, n) => `<div class="pk"><span class="mut">${n + 1}.</span> <span class="num">${x.num}</span> <b>${esc(x.name)}</b>${x.role ? ` <span class="pill ${x.role}">${x.role}</span>` : ""}
-        <span class="mut">${(x.confidence || 0).toFixed(0)}%</span>${x.odds ? ` <span class="cote">${cote(x.odds)}</span>` : ""}${x.finish_pos ? ` <span class="${x.finish_pos <= 3 ? "ok" : "mut"}">→ ${ordn(x.finish_pos)}</span>` : ""}</div>`).join("");
+        <span class="mut">${(x.confidence || 0).toFixed(0)}%</span>${x.odds ? ` <span class="cote">${cote(x.odds)}</span>` : ""}${x.finish_pos ? ` <span class="${x.finish_pos <= 3 ? "ok" : "mut"}">→ ${ordn(x.finish_pos)}</span>` : ""}${why(x)}</div>`).join("");
       const done = all.filter(x => x.finish_pos).sort((a, b) => a.finish_pos - b.finish_pos);
       const top3n = top.map(t => t.num);
       const arrBlock = !done.length ? "" : `<div class="vsbox arr"><b>🏁 Arrivée</b>${done.slice(0, 5).map(x => `<div class="pk">${ordn(x.finish_pos)} <span class="num">${x.num}</span> <b>${esc(x.name)}</b>${x.odds ? ` <span class="cote">${cote(x.odds)}</span>` : ""}${x.finish_pos <= 3 && top3n.includes(x.num) ? ' <span class="ok">✔ dans notre top 3</span>' : ""}</div>`).join("")}
@@ -492,7 +495,7 @@ async function reunionDetail(app, k) {
         <div class="vsbox"><b>Notre pronostic${r.source === "ZETURF" ? " (indicatif)" : ""}</b>${pick}</div>${refLine}${tops}${expertBlock(r, false)}${oppBlock(r, false)}${outsiderBlock(r)}
         <table class="partants"><tr><th>N°</th><th>Cheval · jockey · musique</th><th>Cote</th><th>Conf.</th></tr>
         ${rs.map(x => `<tr class="rrow" data-id="${esc(r.race_id)}" data-num="${x.num}"><td><span class="num">${x.num}</span></td>
-          <td><b>${esc(x.name)}</b>${favTag(x)} ${shoeMini(x, r.discipline)}${x.role ? ` <span class="pill ${x.role}">${x.role}</span>` : ""}<div class="mut">${esc(x.jockey || "")}</div>${vsChip(x, fl)}<div class="mut mus">${esc(x.music || "")}</div></td>
+          <td><b>${esc(x.name)}</b>${favTag(x)} ${shoeMini(x, r.discipline)}${x.role ? ` <span class="pill ${x.role}">${x.role}</span>` : ""}<div class="mut">${esc(x.jockey || "")}</div>${vsChip(x, fl)}${why(x)}<div class="mut mus">${esc(x.music || "")}</div></td>
           <td class="cote">${coteTd(x)}</td><td>${(x.confidence || 0).toFixed(0)}%<div class="mut">${x.rank ? x.rank + "ᵉ" : ""}</div></td></tr>`).join("")}</table></div>`;
     }).join("");
   $("#back").onclick = () => { state.reunion = null; state.pendingY = state.listY || 0; render(); };

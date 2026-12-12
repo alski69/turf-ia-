@@ -262,20 +262,20 @@ function trigTxt(t) {
 const pc = x => x == null ? "?" : Math.round(x * 100) + " %";
 function outsiderBlock(r) {
   const o = r.outsiders;
-  if (!o || o.status === "error") return "";
-  if (o.status === "no_odds") return `<div class="vsbox out"><b>💎 Outsiders</b><div class="mut">${esc(o.note)}</div></div>`;
-  const base = o.base && o.base.n ? `Référence : sur ${o.base.n} outsiders (cote 8 à 25) de nos courses réelles, ${pc(o.base.placed_rate)} ont fini dans les 3 premiers et ${pc(o.base.win_rate)} ont gagné.` : "";
+  if (!o || o.status !== "ok") return "";
+  const bl = {"8-25": "cote 8 à 25", "25-50": "cote 25 à 50", "50+": "cote 50 et plus", "sans cote": "sans cote"};
+  const baseOf = c => { const b = (o.base || {})[c.band]; return b && b.n ? `Référence (${bl[c.band]}) : sur ${b.n} chevaux de nos courses réelles, ${pc(b.placed_rate)} ont fini dans les 3 premiers et ${pc(b.win_rate)} ont gagné.` : ""; };
   if (!(o.candidates || []).length)
-    return `<div class="vsbox out"><b>💎 Outsiders</b><div class="mut">Aucun outsider ne réunit au moins ${o.min_score} signaux sur ${o.max_score} : mieux vaut ne pas en jouer ici.</div><div class="mut">${base}</div></div>`;
+    return `<div class="vsbox out"><b>💎 Outsiders</b><div class="mut">Aucun outsider ne réunit au moins ${o.min_score} signaux sur ${o.max_score} : mieux vaut ne pas en jouer ici.</div></div>`;
   const rows = o.candidates.map(c => {
     const m = c.measured || {};
-    const meas = m.enough ? `<span class="ok">${pc(m.placed_rate)} placés</span> <span class="mut">(mesuré sur ${m.n} cas, entre ${pc(m.lo)} et ${pc(m.hi)} · ${pc(m.win_rate)} gagnent)</span>`
-      : `<span class="mut">échantillon trop petit pour mesurer (${m.n || 0} cas)</span>`;
-    return `<div class="pk"><span class="num">${c.num}</span> <b>${esc(c.name)}</b> <span class="cote">${cote(c.odds)}</span> <span class="pill OUTSIDER">${c.score}/${o.max_score} signaux</span>
-      <div>${meas}</div><div class="mut">✔ ${c.signals.map(esc).join(" · ")}</div>${c.bonus.length ? `<div class="mut">➕ ${c.bonus.map(esc).join(" · ")}</div>` : ""}</div>`;
+    const meas = m.enough ? `<span class="ok">${pc(m.placed_rate)} placés</span> <span class="mut">(mesuré sur ${m.n} cas comparables, entre ${pc(m.lo)} et ${pc(m.hi)} · ${pc(m.win_rate)} gagnent)</span>`
+      : `<span class="mut">échantillon trop petit pour mesurer (${m.n || 0} cas comparables)</span>`;
+    return `<div class="pk"><span class="num">${c.num}</span> <b>${esc(c.name)}</b> ${c.odds ? `<span class="cote">${cote(c.odds)}</span>` : '<span class="mut">sans cote</span>'} <span class="pill OUTSIDER">${c.score}/${o.max_score} signaux</span>
+      <div>${meas}</div><div class="mut">${baseOf(c)}</div><div class="mut">✔ ${c.signals.map(esc).join(" · ")}</div>${c.bonus.length ? `<div class="mut">➕ ${c.bonus.map(esc).join(" · ")}</div>` : ""}</div>`;
   }).join("");
-  return `<div class="vsbox out"><b>💎 Outsiders <span class="mut">(expérimental)</span></b>${rows}
-    <div class="mut">${base} Aucun outsider n'est sûr : ces taux sont ceux réellement observés, pas une promesse. Plutôt à jouer placé.</div></div>`;
+  return `<div class="vsbox out"><b>💎 Outsiders <span class="mut">(expérimental · sans plafond de cote)</span></b>${rows}
+    <div class="mut">Aucun outsider n'est sûr : ces taux sont ceux réellement observés pour des chevaux comparables, pas une promesse. Plutôt à jouer placé.</div></div>`;
 }
 function oppBlock(r, full) {
   const o = r.opportunities;

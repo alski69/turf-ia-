@@ -12,7 +12,8 @@ from __future__ import annotations
 import json, math
 from . import db
 
-ODDS_MIN, ODDS_MAX = 8.0, 25.0
+ODDS_MIN = 8.0                       # aucun plafond : on cherche aussi à 40, 60, 80 contre 1 (le marché ne décide pas seul)
+BANDS = [("8-25", 8, 25), ("25-50", 25, 50), ("50+", 50, 10 ** 6), ("sans cote", None, None)]
 MIN_SIGNALS = 4                      # nombre minimal de signaux pour être proposé
 MIN_N = 30                           # en dessous, la mesure est jugée insuffisante
 
@@ -29,8 +30,12 @@ SIGNALS = [
 KEYS = [k for k, _, _ in SIGNALS]
 
 
-def _eligible(d):
-    return bool(d.get("odds")) and ODDS_MIN <= d["odds"] <= ODDS_MAX
+def band(d):
+    """Tranche de cote du cheval, ou None s'il n'est pas un outsider potentiel (favoris et cotes basses exclus)."""
+    o = d.get("odds")
+    if not o:
+        return "sans cote" if (d.get("rank") or 0) >= 4 else None      # sans cote : on part de notre classement (4ᵉ et au-delà)
+    return next((b for b, lo, hi in BANDS if lo is not None and lo <= o < hi), None)
 
 
 def _veto(d, z, x):
@@ -39,8 +44,6 @@ def _veto(d, z, x):
         return "risque de disqualification (fautes d'allure fréquentes)"
     if x and (x.get("unraced") or (x.get("nb_races") or 0) == 0):
         return "inédit : aucune référence"
-    if d.get("odds_trend") == "up" and d.get("odds", 0) > 18:
-        return "cote qui s'envole (le marché l'abandonne)"
     return None
 
 
@@ -60,48 +63,51 @@ def wilson(k, n, zc=1.96):
 
 
 def calibration(conn, real_ids):
-    """Rejoue la règle sur les courses RÉELLES terminées -> taux observés par nombre minimal de signaux."""
+    """Rejoue la règle sur les courses RÉELLES terminées -> taux observés par tranche de cote et nombre minimal de signaux."""
+    empty = {"base": {}, "by_min": {}}
     if not real_ids:
-        return {"base": {"n": 0}, "by_min": {}}
+        return empty
     rows = db.rows(conn, """SELECT x.race_id, x.odds, x.odds_ref, x.finish_pos, x.unraced, x.nb_races, p.p_win, p.rank, p.z_json
                             FROM runners x JOIN races r USING(race_id) JOIN predictions p ON p.race_id=x.race_id AND p.num=x.num
-                            WHERE r.status='SETTLED' AND x.status='PARTANT' AND x.odds IS NOT NULL AND x.odds BETWEEN ? AND ?""",
-                   (ODDS_MIN, ODDS_MAX))
-    base = {"n": 0, "placed": 0, "win": 0}
-    cum = {k: {"n": 0, "placed": 0, "win": 0} for k in range(MIN_SIGNALS, len(SIGNALS) + 1)}
+                            WHERE r.status='SETTLED' AND x.status='PARTANT'""")
+    base = {b: {"n": 0, "placed": 0, "win": 0} for b, _, _ in BANDS}
+    cum = {b: {k: {"n": 0, "placed": 0, "win": 0} for k in range(MIN_SIGNALS, len(SIGNALS) + 1)} for b, _, _ in BANDS}
     for r in rows:
         if r["race_id"] not in real_ids:
             continue
-        z = json.loads(r["z_json"] or "{}")
         ref = r["odds_ref"]
-        d = {"rank": r["rank"], "p_win": r["p_win"], "odds": r["odds"],              "odds_trend": None if not ref else "down" if r["odds"] < ref * 0.9 else "up" if r["odds"] > ref * 1.1 else "flat"}
+        d = {"rank": r["rank"], "p_win": r["p_win"], "odds": r["odds"],
+             "odds_trend": None if not (r["odds"] and ref) else "down" if r["odds"] < ref * 0.9 else "up" if r["odds"] > ref * 1.1 else "flat"}
+        bd = band(d)
+        if bd is None:
+            continue
+        z = json.loads(r["z_json"] or "{}")
         placed = r["finish_pos"] is not None and r["finish_pos"] <= 3
         win = r["finish_pos"] == 1
-        base["n"] += 1; base["placed"] += placed; base["win"] += win
+        base[bd]["n"] += 1; base[bd]["placed"] += placed; base[bd]["win"] += win
         if _veto(d, z, {"unraced": r["unraced"], "nb_races": r["nb_races"]}):
             continue
-        s = len(score(d, z))
-        for k in cum:
-            if s >= k:
-                cum[k]["n"] += 1; cum[k]["placed"] += placed; cum[k]["win"] += win
-    out = {}
-    for k, v in cum.items():
-        lo, hi = wilson(v["placed"], v["n"])
-        out[k] = {**v, "placed_rate": v["placed"] / v["n"] if v["n"] else None, "lo": lo, "hi": hi,
-                  "win_rate": v["win"] / v["n"] if v["n"] else None}
-    return {"base": {**base, "placed_rate": base["placed"] / base["n"] if base["n"] else None,
-                     "win_rate": base["win"] / base["n"] if base["n"] else None}, "by_min": out}
+        sc = len(score(d, z))
+        for k in cum[bd]:
+            if sc >= k:
+                cum[bd][k]["n"] += 1; cum[bd][k]["placed"] += placed; cum[bd][k]["win"] += win
+    rate = lambda v, f: v[f] / v["n"] if v["n"] else None
+    by_min = {}
+    for bd, ks in cum.items():
+        for k, v in ks.items():
+            lo, hi = wilson(v["placed"], v["n"])
+            by_min[f"{bd}|{k}"] = {**v, "placed_rate": rate(v, "placed"), "lo": lo, "hi": hi, "win_rate": rate(v, "win")}
+    return {"base": {b: {**v, "placed_rate": rate(v, "placed"), "win_rate": rate(v, "win")} for b, v in base.items()}, "by_min": by_min}
 
 
 def analyse(race, runners, zmap, rrows, fav_lines, calib):
-    """runners : chevaux exportés (triés par rang) ; zmap : {num: z} ; rrows : {num: ligne runners} ; calib : calibration()."""
-    priced = [d for d in runners if d.get("odds")]
-    if len(priced) < max(3, int(0.8 * len(runners))):
-        return {"status": "no_odds", "note": "Cotes pas assez complètes : le bloc apparaît dès qu'elles sont publiées."}
+    """runners : chevaux exportés (triés par rang) ; zmap : {num: z} ; rrows : {num: ligne runners} ; calib : calibration().
+    Aucune cote maximale : un cheval à 60 contre 1 est étudié comme les autres, mais comparé à SA tranche de cote."""
     by_vs = (fav_lines or {}).get("by_num") or {}
     cands = []
     for d in runners:
-        if not _eligible(d):
+        bd = band(d)
+        if bd is None:
             continue
         z = zmap.get(d["num"]) or {}
         veto = _veto(d, z, rrows.get(d["num"]))
@@ -110,12 +116,11 @@ def analyse(race, runners, zmap, rrows, fav_lines, calib):
             continue
         st = (by_vs.get(str(d["num"])) or {}).get("status")
         bonus = ["a battu le favori (ligne directe)"] if st == "BEAT_DIRECT" else ["a battu le favori (ligne indirecte)"] if st == "BEAT_INDIRECT" else []
-        cal = calib.get("by_min", {}).get(len(hit)) or {}
-        cands.append({"num": d["num"], "name": d["name"], "odds": d["odds"], "rank": d.get("rank"), "score": len(hit),
+        cal = calib.get("by_min", {}).get(f"{bd}|{len(hit)}") or {}
+        cands.append({"num": d["num"], "name": d["name"], "odds": d.get("odds"), "rank": d.get("rank"), "band": bd, "score": len(hit),
                       "signals": [lab for k, lab, _ in SIGNALS if k in hit], "bonus": bonus,
                       "measured": {"n": cal.get("n", 0), "placed_rate": cal.get("placed_rate"), "lo": cal.get("lo"), "hi": cal.get("hi"),
                                    "win_rate": cal.get("win_rate"), "enough": cal.get("n", 0) >= MIN_N}})
-    cands.sort(key=lambda c: (-c["score"], -len(c["bonus"]), c["odds"]))
-    b = calib.get("base", {})
+    cands.sort(key=lambda c: (-c["score"], -len(c["bonus"]), -(c["odds"] or 0)))
     return {"status": "ok", "candidates": cands[:3], "max_score": len(SIGNALS), "min_score": MIN_SIGNALS,
-            "base": {"n": b.get("n", 0), "placed_rate": b.get("placed_rate"), "win_rate": b.get("win_rate")}}
+            "base": {b: {"n": v.get("n", 0), "placed_rate": v.get("placed_rate"), "win_rate": v.get("win_rate")} for b, v in (calib.get("base") or {}).items()}}

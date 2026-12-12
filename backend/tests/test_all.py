@@ -722,11 +722,13 @@ def test_outsider_block_requires_several_signals_and_reports_measured_rates():
                {"num": 3, "name": "FAUTIF", "odds": 14.0, "rank": 5, "p_win": .12, "odds_trend": "down"},
                {"num": 4, "name": "PAUVRE", "odds": 20.0, "rank": 9, "p_win": .02}]
     zmap = {2: z_good, 3: {**z_good, "dq_rate": -1.0}, 4: {}}
-    calib = {"base": {"n": 100, "placed_rate": .2, "win_rate": .05}, "by_min": {7: {"n": 40, "placed_rate": .3, "lo": .2, "hi": .45, "win_rate": .05}}}
+    calib = {"base": {"8-25": {"n": 100, "placed_rate": .2, "win_rate": .05}}, "by_min": {"8-25|7": {"n": 40, "placed_rate": .3, "lo": .2, "hi": .45, "win_rate": .05}}}
     out = outsider.analyse({}, runners, zmap, {}, None, calib)
     assert out["status"] == "ok" and [c["num"] for c in out["candidates"]] == [2]        # le fautif est écarté (veto), le pauvre manque de signaux
     c = out["candidates"][0]
     assert c["score"] == 7 and c["measured"]["enough"] and c["measured"]["placed_rate"] == .3
-    assert outsider.analyse({}, [{**r, "odds": None} for r in runners], zmap, {}, None, calib)["status"] == "no_odds"
+    big = [{**runners[1], "num": 5, "name": "A 70 CONTRE 1", "odds": 70.0}]                    # aucun plafond de cote
+    assert [c["num"] for c in outsider.analyse({}, runners[:1] + big, {5: z_good}, {}, None, calib)["candidates"]] == [5]
+    assert outsider.analyse({}, runners[:1] + big, {5: z_good}, {}, None, calib)["candidates"][0]["band"] == "50+"
     lo, hi = outsider.wilson(30, 100)
     assert 0.2 < lo < 0.3 < hi < 0.4

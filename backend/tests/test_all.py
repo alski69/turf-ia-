@@ -741,6 +741,8 @@ def test_shoes_parsing_reads_mixed_forms_and_negative_label_is_explicit():
     assert parse_shoes("DEFERRE_POSTERIEURS") == "DP"
     assert parse_shoes("DEFERRE_POSTERIEURS_PROTEGE_ANTERIEURS") == "DP"            # « DP/PA » : avant, lu à tort « ferré »
     assert parse_shoes("PROTEGE_ANTERIEURS_DEFERRE_POSTERIEURS") == "DP"
+    assert parse_shoes("PROTEGE_ANTERIEURS_DEFERRRE_POSTERIEURS") == "DP"           # forme réellement envoyée par le PMU (faute de frappe, 3 R)
+    assert parse_shoes("DEFERRE_ANTERIEURS_PROTEGE_POSTERIEURS") == "DA" and parse_shoes("PROTEGE_POSTERIEURS") == "FERRE"
     assert parse_shoes("DEFERRE_ANTERIEURS_PLAQUE_POSTERIEURS") == "DA"
     assert parse_shoes("PROTEGE_ANTERIEURS") == "FERRE" and parse_shoes("PROTEGE_ANTERIEURS_POSTERIEURS") == "FERRE"
     assert parse_shoes(None) == "FERRE" and parse_shoes("SANS") == "FERRE"

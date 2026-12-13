@@ -127,8 +127,8 @@ def parse_shoes(s):
     ant = post = None
     state = None
     for tok in s.replace("-", "_").split("_"):
-        if tok in ("DEFERRE", "DEFERRES", "PROTEGE", "PROTEGES", "PLAQUE", "PLAQUES"):
-            state = "D" if tok.startswith("DEFERRE") else "P"
+        if tok.startswith("DEFER") or tok.startswith("PROTEG") or tok.startswith("PLAQU"):    # le PMU écrit parfois « DEFERRRE » (3 R)
+            state = "D" if tok.startswith("DEFER") else "P"
         elif tok.startswith("ANTERIEUR"):
             ant = state
         elif tok.startswith("POSTERIEUR"):

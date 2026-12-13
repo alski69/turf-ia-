@@ -89,6 +89,15 @@ def analyse_race(conn, race_id, store=True, use_gbm=True, mask_odds=False):
         if alpha > 0:
             lp = alpha * np.log(p_g + 1e-9) + (1 - alpha) * np.log(p_h + 1e-9)
             p = np.exp(lp - lp.max()); p /= p.sum()
+    p_model = p                                    # probabilité du MODÈLE seul : sert à la valeur, aux opportunités et à l'apprentissage
+    nrun = len(runners)
+    inv0 = {r["num"]: 1 / r["odds"] for r in runners if r.get("odds")}
+    m_alpha = db.get_state(conn, disc, "market_alpha", 1.0)
+    if len(inv0) == nrun and m_alpha < 1.0:        # mélange modèle x marché (appris hors échantillon, voir backtest.learn_market_alpha)
+        s0 = sum(inv0.values())
+        pm = np.array([inv0[n] / s0 for n in nums])
+        lp = m_alpha * np.log(p + 1e-9) + (1 - m_alpha) * np.log(pm + 1e-9)
+        p = np.exp(lp - lp.max()); p /= p.sum()
     t3 = top3_probs(p, race_id)
     order = np.argsort(-p)
     rank = {nums[i]: r + 1 for r, i in enumerate(order)}
@@ -102,7 +111,7 @@ def analyse_race(conn, race_id, store=True, use_gbm=True, mask_odds=False):
         n = r["num"]
         qn = min(1.0, quality[n] / 0.8)
         conf = min(95.0, 100 * t3[i] * (0.55 + 0.45 * qn))
-        value = p[i] / mkt[n] if n in mkt else None
+        value = p_model[i] / mkt[n] if n in mkt else None
         role = None
         if rank[n] <= 2 and p[i] >= 1.5 / nrun and bases < 2:
             role, bases = "BASE", bases + 1
@@ -114,20 +123,20 @@ def analyse_race(conn, race_id, store=True, use_gbm=True, mask_odds=False):
         pos = [LABELS.get(k, k) for c, k in contrib[:3] if c > 0.15]
         neg = [NEG_LABELS.get(k) or LABELS.get(k, k) for c, k in contrib[::-1][:2] if c < -0.25]
         out.append({"num": n, "name": r["name"], "jockey": r.get("jockey"), "odds": r.get("odds"),
-                    "p_win": float(p[i]), "p_top3": float(t3[i]), "confidence": float(conf), "rank": rank[n],
+                    "p_win": float(p_model[i]), "p_pub": float(p[i]), "p_top3": float(t3[i]), "confidence": float(conf), "rank": rank[n],
                     "role": role, "value": value, "heur": float(heur[i]),
                     "gbm_p": float(p_g[i]) if p_g is not None else None,
                     "pros": pos, "cons": neg, "z": z[n], "quality": quality[n]})
     out.sort(key=lambda d: d["rank"])
-    version = f"{dt.date.today().isoformat()}-a{alpha:.2f}"
+    version = f"{dt.date.today().isoformat()}-a{alpha:.2f}-m{m_alpha:.2f}"
     if store:
         now = dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")
         for d in out:
             db.upsert(conn, "predictions", {
                 "race_id": race_id, "num": d["num"], "model_version": version, "p_win": d["p_win"],
-                "p_top3": d["p_top3"], "confidence": d["confidence"], "rank": d["rank"], "role": d["role"],
+                "p_pub": d["p_pub"], "p_top3": d["p_top3"], "confidence": d["confidence"], "rank": d["rank"], "role": d["role"],
                 "heur_score": d["heur"], "gbm_p": d["gbm_p"], "z_json": json.dumps(d["z"]),
                 "reasons_json": json.dumps({"pros": d["pros"], "cons": d["cons"]}), "created_at": now})
         conn.commit()
-    return {"race": race, "runners": out, "lines": lines["direct"][:40], "line_data": lines, "model": {"version": version, "gbm_alpha": alpha,
+    return {"race": race, "runners": out, "lines": lines["direct"][:40], "line_data": lines, "model": {"version": version, "gbm_alpha": alpha, "market_alpha": m_alpha,
             "temperature": T}}

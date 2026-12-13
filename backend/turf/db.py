@@ -22,6 +22,8 @@ def _migrate(conn):
     cols = {r["name"] for r in conn.execute("PRAGMA table_info(hist_results)")}
     if "name" not in cols:
         conn.execute("ALTER TABLE hist_results ADD COLUMN name TEXT")
+    if "p_pub" not in {r["name"] for r in conn.execute("PRAGMA table_info(predictions)")}:
+        conn.execute("ALTER TABLE predictions ADD COLUMN p_pub REAL")     # probabilité publiée (mélange marché) ; p_win = modèle seul
     # noms connus via nos propres partants (les autres seront renseignés à la prochaine collecte)
     conn.execute("""UPDATE hist_results SET name=(SELECT r.name FROM runners r WHERE r.horse_key=hist_results.horse_key LIMIT 1)
                     WHERE name IS NULL""")

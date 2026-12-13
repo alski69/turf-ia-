@@ -85,6 +85,8 @@ def main(argv=None):
             print(pmu().collect_results(conn, d))
         for d in config.DISCIPLINES:
             print(feedback.recalibrate_temperature(conn, d)); print(feedback.guard_weights(conn, d))
+        from . import backtest
+        print({"market_alpha": backtest.learn_market_alpha(conn)})     # poids du marché, appris hors échantillon avec garde-fous
         if dt.date.fromisoformat(day).weekday() == 6:   # ré-entraînement GBM le dimanche
             for d in config.DISCIPLINES:
                 print(training.train(conn, d))

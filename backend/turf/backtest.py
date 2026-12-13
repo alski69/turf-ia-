@@ -22,7 +22,7 @@ def load(conn, real_only=True):
     """Courses terminées avec pronostic stocké : [{race_id, date, discipline, real, p (modèle), m (marché ou None), w (indice du gagnant), top3}]."""
     from .export import real_race_ids
     real = real_race_ids(conn)
-    rows = db.rows(conn, """SELECT r.race_id, r.date, r.discipline, x.num, x.odds, x.finish_pos, p.p_win FROM runners x
+    rows = db.rows(conn, """SELECT r.race_id, r.date, r.discipline, x.num, x.odds, x.finish_pos, p.p_win, p.p_pub FROM runners x
                             JOIN races r USING(race_id) JOIN predictions p ON p.race_id=x.race_id AND p.num=x.num
                             WHERE r.status='SETTLED' AND x.status='PARTANT' ORDER BY r.date, r.race_id, x.num""")
     by = defaultdict(list)
@@ -40,6 +40,7 @@ def load(conn, real_only=True):
         if all(x["odds"] for x in L):
             inv = np.array([1.0 / x["odds"] for x in L]); m = inv / inv.sum()
         out.append({"race_id": rid, "date": L[0]["date"], "discipline": L[0]["discipline"], "real": rid in real, "p": p, "m": m,
+                    "pub": (lambda q: q / q.sum())(np.array([max(x["p_pub"] if x["p_pub"] else x["p_win"] or 0.0, 1e-9) for x in L])),
                     "w": win[0], "top3": {i for i, x in enumerate(L) if x["finish_pos"] and x["finish_pos"] <= 3}})
     return sorted(out, key=lambda r: (r["date"], r["race_id"]))
 
@@ -67,6 +68,7 @@ def metrics(rs):
     mk = [r for r in rs if r["m"] is not None]
     return {"races": len(rs), "priced_races": len(mk),
             "model": {"logloss": _ll(lambda r: r["p"], mk), **_hits(lambda r: r["p"], mk)},
+            "published": {"logloss": _ll(lambda r: r["pub"], mk), **_hits(lambda r: r["pub"], mk)},
             "market": {"logloss": _ll(lambda r: r["m"], mk), **_hits(lambda r: r["m"], mk)}}
 
 
@@ -161,4 +163,41 @@ def report(conn, window_days=30, stability=0):
            "blend_out_of_sample": blend_expanding(rs), "leak_check": leak_check(conn)}
     if stability:
         out["stability"] = globals()["stability"](conn, rs, stability)
+    return out
+
+
+# --- apprentissage du poids du modèle face au marché (utilisé par engine via l'état « market_alpha ») -------------------------------
+MIN_DISC, MIN_POOL, MIN_GAIN, STEP = 40, 60, 0.02, 0.25
+
+
+def _best_alpha(rs):
+    """Meilleur alpha de la grille + gain de log-loss face au modèle seul (alpha=1) et IC bootstrap de ce gain."""
+    best = min(GRID, key=lambda a: _ll(lambda r: blend(r, a), rs))
+    d = np.array([-math.log(max(r["p"][r["w"]], 1e-6)) + math.log(max(blend(r, best)[r["w"]], 1e-6)) for r in rs])
+    rng = np.random.default_rng(11)
+    bs = [d[rng.integers(0, len(d), len(d))].mean() for _ in range(500)]
+    return best, float(d.mean()), float(np.percentile(bs, 2.5))
+
+
+def learn_market_alpha(conn, apply=True):
+    """alpha = poids du modèle (1 = modèle seul, 0 = marché pur). Garde-fous : échantillon minimal, gain > 0,02 de log-loss ET borne basse
+    de l'IC à 95 % > 0, sinon alpha reste à 1 ; variation limitée à 0,25 par mise à jour ; discipline trop petite -> alpha de l'ensemble."""
+    rs = [r for r in load(conn) if r["m"] is not None]
+    out = {"priced_races": len(rs)}
+    pool = None
+    if len(rs) >= MIN_POOL:
+        pool = _best_alpha(rs)
+    for disc in sorted({r["discipline"] for r in rs} | {"ATTELE", "MONTE", "PLAT", "OBSTACLE"}):
+        sub = [r for r in rs if r["discipline"] == disc]
+        res, src = (_best_alpha(sub), "discipline") if len(sub) >= MIN_DISC else (pool, "ensemble")
+        cur = db.get_state(conn, disc, "market_alpha", 1.0)
+        if res is None:
+            out[disc] = {"alpha": cur, "n": len(sub), "kept": "échantillon insuffisant"}
+            continue
+        best, gain, low = res
+        target = best if (gain > MIN_GAIN and low > 0) else 1.0
+        new = round(min(max(target, cur - STEP), cur + STEP), 2)
+        out[disc] = {"alpha": new, "target": target, "gain_logloss": round(gain, 3), "ci_low": round(low, 3), "n": len(sub), "from": src}
+        if apply:
+            db.set_state(conn, disc, "market_alpha", new)
     return out

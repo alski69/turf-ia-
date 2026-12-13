@@ -314,7 +314,7 @@ async function detailImpl(id) {
   if (!r) { if (await refreshIfNew().catch(() => false)) { render(); return; } app.innerHTML = '<button class="back" id="back">← Retour</button><div class="card">Course indisponible (réseau ?). <button class="btn" id="retry">Réessayer</button></div>'; $("#back").onclick = render; $("#retry").onclick = () => detail(id); return; }
   raceCache[id] = r;
   const runners = r.runners || [];
-  const maxp = Math.max(0.0001, ...runners.map(x => x.p_win || 0));
+  const maxp = Math.max(0.0001, ...runners.map(x => (x.p_pub ?? x.p_win) || 0));
   app.innerHTML = `<button class="back" id="back">← Retour</button>
     <div class="card"><div class="big">${esc(r.name || id)}</div>
       <div class="mut">${esc(r.hippodrome)} · ${dist(r.distance)} · ${LABEL[r.discipline] || ""} · ${esc(r.going || "")} ${r.start_mode && r.start_mode !== "NA" ? "· " + esc(r.start_mode.toLowerCase()) : ""}</div>
@@ -326,8 +326,8 @@ async function detailImpl(id) {
         ${x.finish_pos ? `<span class="${x.finish_pos <= 3 ? "ok" : "mut"}">${x.finish_pos}ᵉ</span>` : ""}<span class="chev">›</span></div>
       <div class="mut">${esc(x.jockey || "")} ${x.odds ? `<span class="cote">cote ${cote(x.odds)}</span>${trendIc(x.odds_trend)}` : '<span class="mut">cote N/C</span>'}${favTag(x)}</div>
       <div class="row" style="margin-top:4px"><span>Confiance <b>${(x.confidence || 0).toFixed(0)}%</b></span><span class="sp"></span>
-        <span class="mut">Vict. ${pct(x.p_win || 0)} · Top3 ${pct(x.p_top3 || 0)}</span></div>
-      <div class="bar"><i style="width:${(100 * (x.p_win || 0) / maxp).toFixed(0)}%"></i></div>
+        <span class="mut">Vict. ${pct((x.p_pub ?? x.p_win) || 0)} · Top3 ${pct(x.p_top3 || 0)}</span></div>
+      <div class="bar"><i style="width:${(100 * ((x.p_pub ?? x.p_win) || 0) / maxp).toFixed(0)}%"></i></div>
       <div class="chips">${(x.pros || []).map(p => `<span>+ ${esc(p)}</span>`).join("")}${(x.cons || []).map(p => `<span class="neg">− ${esc(p)}</span>`).join("")}</div>
       ${x.post_mortem ? `<div class="mut">Analyse post-course : ${esc(x.post_mortem)}</div>` : ""}
     </div>`).join("");
@@ -375,14 +375,14 @@ function horseImpl(id, num) {
   const FL = r.fav_lines;
   const favCard = !FL ? "" : `<h2>Face ${FL.ref_kind === "model" ? "à notre n°1" : "au favori"} <span class="mut">(${FL.ref_num} ${esc(FL.ref_name || "")})</span></h2>
     <div class="card">${x.num === FL.ref_num ? "<b>C'est " + (FL.ref_kind === "model" ? "notre n°1" : "le favori du marché") + ".</b>" : vsChip(x, FL) + vsDetail((FL.by_num || {})[String(x.num)], FL)}</div>`;
-  const maxp = Math.max(0.0001, ...(r.runners || []).map(h => h.p_win || 0));
+  const maxp = Math.max(0.0001, ...(r.runners || []).map(h => (h.p_pub ?? h.p_win) || 0));
   app.innerHTML = `<button class="back" id="back">← ${esc(r.name || "Course")}</button>
     <div class="card"><div class="row"><span class="num">${x.num}</span><b class="big sp">${esc(x.name)}</b>
       ${x.role ? `<span class="pill ${x.role}">${x.role}</span>` : ""}${x.finish_pos ? `<span class="${x.finish_pos <= 3 ? "ok" : "mut"}">${x.finish_pos}ᵉ</span>` : ""}</div>
       <div class="mut">${esc(x.jockey || "")} ${x.odds ? `<span class="cote">cote ${cote(x.odds)}</span>${trendIc(x.odds_trend)}` : '<span class="mut">cote N/C</span>'}${favTag(x)}</div>
       <div class="row" style="margin-top:6px"><span>Confiance <b>${(x.confidence || 0).toFixed(0)}%</b></span><span class="sp"></span>
-        <span class="mut">Vict. ${pct(x.p_win || 0)} · Top3 ${pct(x.p_top3 || 0)}</span></div>
-      <div class="bar"><i style="width:${(100 * (x.p_win || 0) / maxp).toFixed(0)}%"></i></div>
+        <span class="mut">Vict. ${pct((x.p_pub ?? x.p_win) || 0)} · Top3 ${pct(x.p_top3 || 0)}</span></div>
+      <div class="bar"><i style="width:${(100 * ((x.p_pub ?? x.p_win) || 0) / maxp).toFixed(0)}%"></i></div>
       <div class="chips">${(x.pros || []).map(p => `<span>+ ${esc(p)}</span>`).join("")}${(x.cons || []).map(p => `<span class="neg">− ${esc(p)}</span>`).join("")}</div>
       ${x.post_mortem ? `<div class="mut">Analyse post-course : ${esc(x.post_mortem)}</div>` : ""}</div>
     ${favCard}

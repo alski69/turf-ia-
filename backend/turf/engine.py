@@ -3,7 +3,7 @@ from __future__ import annotations
 import gzip, json, math, pickle, zlib, datetime as dt
 import numpy as np
 from . import config, db
-from .disciplines import SPECS, LABELS
+from .disciplines import SPECS, LABELS, NEG_LABELS
 from .features import build_raw, standardize, race_inputs
 
 DEFAULT_T = 5.0
@@ -112,7 +112,7 @@ def analyse_race(conn, race_id, store=True, use_gbm=True, mask_odds=False):
             role = "TOCARD"
         contrib = sorted(((W[k] * z[n][k], k) for k in names), reverse=True)
         pos = [LABELS.get(k, k) for c, k in contrib[:3] if c > 0.15]
-        neg = [LABELS.get(k, k) for c, k in contrib[::-1][:2] if c < -0.25]
+        neg = [NEG_LABELS.get(k) or LABELS.get(k, k) for c, k in contrib[::-1][:2] if c < -0.25]
         out.append({"num": n, "name": r["name"], "jockey": r.get("jockey"), "odds": r.get("odds"),
                     "p_win": float(p[i]), "p_top3": float(t3[i]), "confidence": float(conf), "rank": rank[n],
                     "role": role, "value": value, "heur": float(heur[i]),

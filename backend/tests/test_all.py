@@ -732,3 +732,16 @@ def test_outsider_block_requires_several_signals_and_reports_measured_rates():
     assert outsider.analyse({}, runners[:1] + big, {5: z_good}, {}, None, calib)["candidates"][0]["band"] == "50+"
     lo, hi = outsider.wilson(30, 100)
     assert 0.2 < lo < 0.3 < hi < 0.4
+
+
+def test_shoes_parsing_reads_mixed_forms_and_negative_label_is_explicit():
+    from turf.collect.pmu import parse_shoes
+    from turf.disciplines import NEG_LABELS, LABELS
+    assert parse_shoes("DEFERRE_ANTERIEURS_POSTERIEURS") == "D4" and parse_shoes("DEFERRE_ANTERIEURS") == "DA"
+    assert parse_shoes("DEFERRE_POSTERIEURS") == "DP"
+    assert parse_shoes("DEFERRE_POSTERIEURS_PROTEGE_ANTERIEURS") == "DP"            # « DP/PA » : avant, lu à tort « ferré »
+    assert parse_shoes("PROTEGE_ANTERIEURS_DEFERRE_POSTERIEURS") == "DP"
+    assert parse_shoes("DEFERRE_ANTERIEURS_PLAQUE_POSTERIEURS") == "DA"
+    assert parse_shoes("PROTEGE_ANTERIEURS") == "FERRE" and parse_shoes("PROTEGE_ANTERIEURS_POSTERIEURS") == "FERRE"
+    assert parse_shoes(None) == "FERRE" and parse_shoes("SANS") == "FERRE"
+    assert LABELS["shoe_d4"] == "déferré 4 pieds" and NEG_LABELS["shoe_d4"] == "pas déferré des 4 pieds"

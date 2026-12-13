@@ -59,3 +59,7 @@ LABELS = {
     "gait_fault": "sûreté des allures", "monte_exp": "expérience du monté", "obst_form": "forme à l'obstacle",
     "fall_rate": "sûreté (chutes)", "jump_exp": "expérience obstacle",
 }
+# libellés des POINTS FAIBLES quand ils diffèrent du point fort (évite « − déferré 4 pieds » pour un cheval qui n'est PAS déferré des 4)
+NEG_LABELS = {"shoe_d4": "pas déferré des 4 pieds", "shoe_new": "pas de nouveau déferrage", "recul": "recul important",
+              "dq_rate": "allures irrégulières (DQ)", "gait_fault": "allures peu sûres", "fall_rate": "risque de chute",
+              "weight_neg": "poids élevé", "draw_adv": "corde défavorable"}

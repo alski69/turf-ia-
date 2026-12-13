@@ -118,6 +118,30 @@ _SHOES = {"DEFERRE_ANTERIEURS_POSTERIEURS": "D4", "DEFERRE_ANTERIEURS": "DA", "D
           "DEFERRE_4": "D4"}
 
 
+def parse_shoes(s):
+    """Ferrure PMU -> FERRE | DA | DP | D4. Lit aussi les formes mixtes (« déferré des postérieurs, protégé/plaqué des antérieurs » = DP)
+    qui, avant, tombaient à tort dans « ferré »."""
+    s = str(s or "").upper()
+    if s in _SHOES:
+        return _SHOES[s]
+    ant = post = None
+    state = None
+    for tok in s.replace("-", "_").split("_"):
+        if tok in ("DEFERRE", "DEFERRES", "PROTEGE", "PROTEGES", "PLAQUE", "PLAQUES"):
+            state = "D" if tok.startswith("DEFERRE") else "P"
+        elif tok.startswith("ANTERIEUR"):
+            ant = state
+        elif tok.startswith("POSTERIEUR"):
+            post = state
+    if ant == "D" and post == "D":
+        return "D4"
+    if ant == "D":
+        return "DA"
+    if post == "D":
+        return "DP"
+    return "FERRE"
+
+
 _PARIS = ZoneInfo("Europe/Paris")
 
 
@@ -177,7 +201,7 @@ def parse_participants(js, race):
             "earnings": ((p.get("gainsParticipant") or {}).get("gainsCarriere") or 0) / 100.0 or None,
             "handicap_value": p.get("handicapValeur"), "weight": _kg(w), "draw": p.get("placeCorde"),
             "extra_dist": p.get("handicapDistance") or 0,
-            "shoes": _SHOES.get(p.get("deferre") or "", "FERRE"),
+            "shoes": parse_shoes(p.get("deferre")),
             "blinkers": 0 if str(p.get("oeilleres") or "SANS_OEILLERES").startswith("SANS") else 1,
             "unraced": 1 if p.get("indicateurInedit") else 0, "odds": odds,
             "odds_ref": (p.get("dernierRapportReference") or {}).get("rapport"),

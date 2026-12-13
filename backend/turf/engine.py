@@ -33,8 +33,11 @@ def softmax(scores, T):
     return e / e.sum()
 
 
+GBM_SKIP = {"jockey90", "duo_rate"}      # variables ajoutées après l'entraînement des modèles GBM existants : hors GBM (compatibilité)
+
+
 def gbm_matrix(disc, race, z, nums):
-    names = feature_names(disc)
+    names = [f for f in feature_names(disc) if f not in GBM_SKIP]
     n = len(nums)
     ctx = [n, (race.get("distance") or 0) / 1000.0, race.get("going_score") if race.get("going_score") is not None else 0.3]
     return np.array([[z[k][f] for f in names] + ctx for k in nums], float)
@@ -51,7 +54,7 @@ def load_gbm(disc):
     model = _cache[disc][1]
     # un GBM entraîné avec une autre liste de variables (ex. sans la cote) est ignoré jusqu'au prochain
     # entraînement : sinon il lirait les colonnes de travers. Le pronostic repose alors sur l'heuristique seule.
-    if getattr(model, "n_features_in_", None) not in (None, len(feature_names(disc)) + 3):
+    if getattr(model, "n_features_in_", None) not in (None, len([f for f in feature_names(disc) if f not in GBM_SKIP]) + 3):
         return None
     return model
 

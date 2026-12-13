@@ -6,6 +6,7 @@ from . import db
 from .disciplines import SPECS
 from .engine import feature_names, get_weights, get_T, softmax, DEFAULT_T
 
+PODIUM_W = (1.0, 0.5, 0.35)   # poids des places 1, 2, 3 dans l'apprentissage (le gagnant reste le signal principal)
 LR = 0.04          # pas d'apprentissage des poids
 L2 = 0.15          # rappel vers les poids experts (évite la dérive)
 EXCUSED = {"MALCHANCE", "FAUTE_ALLURE", "CHUTE", "INCIDENT_COURSE"}   # incidents non informatifs sur la valeur du cheval
@@ -17,6 +18,20 @@ KEYWORDS = [  # (tag, regex sur le commentaire d'après-course normalisé)
     ("TERRAIN", r"terrain|lourd|collant|souple|n.a pas apprecie le sol"),
     ("TACTIQUE", r"tactique|trop attentiste|mene|rythme|train lent|course lente|position|n.a pas ete ?pousse|ménagé|menage"),
 ]
+
+
+def plackett_luce_grad(Z, wv, T, podium, clean):
+    """Gradient de la log-vraisemblance Plackett-Luce du podium (1er, puis 2e parmi les restants, puis 3e), moyenné sur les places.
+    Le gagnant seul donnait 1 signal par course ; le podium en donne jusqu'à 3 (les 2e/3e sont plus bruités : poids décroissant)."""
+    grad, remaining, tot = np.zeros(Z.shape[1]), list(clean), 0.0
+    for rank, k in enumerate(podium):
+        idx = [clean.index(j) for j in remaining]
+        pk = softmax(Z[idx] @ wv, T)
+        yk = np.array([1.0 if j == k else 0.0 for j in remaining])
+        wt = PODIUM_W[rank] if rank < len(PODIUM_W) else 0.0
+        grad += wt * (Z[idx].T @ (yk - pk) / T); tot += wt
+        remaining.remove(k)
+    return grad / max(tot, 1e-9)
 
 
 def _norm(s):
@@ -95,12 +110,11 @@ def settle_race(conn, race_id):
     # --- mise à jour listwise des poids sur le lot « nettoyé » des incidents ---
     clean = [k for k in preds if k not in excused]
     if winner["num"] in clean and len(clean) >= 3:
-        Z = np.array([[json.loads(preds[k]["z_json"])[f] for f in names] for k in clean])
+        Z = np.array([[json.loads(preds[k]["z_json"]).get(f, 0.0) for f in names] for k in clean])
         W = get_weights(conn, disc); w0 = SPECS[disc]["weights"]
         wv = np.array([W[f] for f in names]); T = get_T(conn, disc)
-        p = softmax(Z @ wv, T)
-        y = np.array([1.0 if k == winner["num"] else 0.0 for k in clean])
-        grad = Z.T @ (y - p) / T
+        grad = plackett_luce_grad(Z, wv, T, [k for k in sorted(clean, key=lambda k: by_num[k]["finish_pos"] or 99)
+                                               if by_num[k]["finish_pos"] and by_num[k]["finish_pos"] <= 3], clean)
         mult = np.ones(len(names))
         for i, f in enumerate(names):
             if "TERRAIN" in tag_set and f in SPECS[disc]["going_features"]:
@@ -141,7 +155,7 @@ def recalibrate_temperature(conn, disc, last=400):
         preds = db.rows(conn, "SELECT p.num, z_json, finish_pos FROM predictions p JOIN runners USING(race_id,num) "
                               "WHERE p.race_id=?", (r["race_id"],))
         if any(p["finish_pos"] == 1 for p in preds):
-            data.append((np.array([[json.loads(p["z_json"])[f] for f in names] for p in preds]),
+            data.append((np.array([[json.loads(p["z_json"]).get(f, 0.0) for f in names] for p in preds]),
                          np.array([1 if p["finish_pos"] == 1 else 0 for p in preds])))
     if len(data) < 40:
         return None

@@ -56,6 +56,25 @@ def _people_rates(conn, race, runners, col):
     return {x["nm"]: _shrunk(x["p"] or 0, x["n"], 0.27, 25) - 0.27 for x in q}
 
 
+def _people_recent(conn, race, runners):
+    """Forme récente du jockey (90 j, même discipline) et réussite du duo jockey x entraîneur (12 mois), lissées vers la moyenne.
+    Uniquement des courses AVANT la date de la course (aucune fuite)."""
+    d = date.fromisoformat(race["date"])
+    c90, c365 = (d - timedelta(days=90)).isoformat(), (d - timedelta(days=365)).isoformat()
+    j90, duo = {}, {}
+    for r in runners:
+        j, t = r.get("jockey"), r.get("trainer")
+        if j and j not in j90:
+            q = rows(conn, """SELECT COUNT(*) n, SUM(finish_pos<=3) p FROM runners JOIN races USING(race_id)
+                WHERE jockey=? AND date<? AND date>=? AND discipline=? AND finish_pos IS NOT NULL""", [j, race["date"], c90, race["discipline"]])[0]
+            j90[j] = _shrunk(q["p"] or 0, q["n"] or 0, 0.27, 15) - 0.27 if q["n"] else None
+        if j and t and (j, t) not in duo:
+            q = rows(conn, """SELECT COUNT(*) n, SUM(finish_pos<=3) p FROM runners JOIN races USING(race_id)
+                WHERE jockey=? AND trainer=? AND date<? AND date>=? AND finish_pos IS NOT NULL""", [j, t, race["date"], c365])[0]
+            duo[(j, t)] = _shrunk(q["p"] or 0, q["n"] or 0, 0.27, 10) - 0.27 if q["n"] else None
+    return j90, duo
+
+
 def _tandem(conn, race, runners):
     out = {}
     for r in runners:
@@ -105,6 +124,7 @@ def build_raw(conn, race: dict, runners: list[dict]):
     lines = compute_lines(conn, race, runners)
     jr, tr = _people_rates(conn, race, runners, "jockey"), _people_rates(conn, race, runners, "trainer")
     tand = _tandem(conn, race, runners)
+    j90, duo = _people_recent(conn, race, runners)
     draw_b = _draw_bias(conn, race) if disc == "PLAT" else {}
     mdiscs = MUSIC_DISCS[disc]
     inv = [1 / r["odds"] for r in runners if r.get("odds")]
@@ -136,6 +156,8 @@ def build_raw(conn, race: dict, runners: list[dict]):
         f["jockey_rate"] = jr.get(r.get("jockey"))
         f["trainer_rate"] = tr.get(r.get("trainer"))
         f["tandem_rate"] = tand.get(r["num"])
+        f["jockey90"] = j90.get(r.get("jockey"))
+        f["duo_rate"] = duo.get((r.get("jockey"), r.get("trainer")))
         ln = lines["ratings"][r["num"]]
         f["line_rating"] = ln["rating"] if ln["evidence"] > 0 else None
         f["h2h_net"] = lines["h2h"][r["num"]] if ln["evidence"] > 0 else None

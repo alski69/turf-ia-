@@ -5,6 +5,7 @@ COMMON = {
     "form": 0.45, "win_rate": 0.25, "place_rate": 0.20, "earn_start": 0.25, "rest": 0.10,
     "age_fit": 0.10, "dist_apt": 0.30, "track_apt": 0.15, "going_apt": 0.15,
     "jockey_rate": 0.20, "trainer_rate": 0.20, "tandem_rate": 0.15,
+    "jockey90": 0.10, "duo_rate": 0.10,   # forme du jockey sur 90 j ; duo jockey x entraîneur (poids de départ faibles, ajustés par l'apprentissage)
     "line_rating": 0.45, "h2h_net": 0.20,
     "market": 0.20,   # volontairement faible : on privilégie le sportif/physique sur la cote
 }
@@ -49,7 +50,7 @@ LABELS = {
     "form": "forme récente", "win_rate": "taux de victoire", "place_rate": "régularité à l'arrivée",
     "earn_start": "gains/course", "rest": "fraîcheur", "age_fit": "âge idéal", "dist_apt": "aptitude distance",
     "track_apt": "affinité hippodrome", "going_apt": "aptitude terrain", "jockey_rate": "réussite jockey/driver",
-    "trainer_rate": "réussite entraîneur", "tandem_rate": "complicité cheval/jockey",
+    "trainer_rate": "réussite entraîneur", "jockey90": "jockey en forme (90 j)", "duo_rate": "duo jockey/entraîneur réussi", "tandem_rate": "complicité cheval/jockey",
     "line_rating": "lignes (battus/battants)", "h2h_net": "confrontations directes", "market": "marché",
     "hv": "valeur handicap", "weight_neg": "poids porté léger", "wdelta": "remise de poids",
     "speed_peak": "vitesse de pointe", "draw_adv": "avantage de corde", "rk_best": "meilleure réduction km",

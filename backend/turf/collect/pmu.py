@@ -2,7 +2,7 @@
 Les parseurs sont des fonctions pures, tolérantes aux champs absents : un champ qui change ne casse pas
 tout le pipeline, il dégrade juste une feature. À VALIDER sur le premier run réel (voir tests/fixtures)."""
 from __future__ import annotations
-import datetime as dt, json, logging, re, time
+import datetime as dt, json, logging, re, time, unicodedata
 from zoneinfo import ZoneInfo
 import requests
 from requests.adapters import HTTPAdapter
@@ -56,17 +56,25 @@ def _rk_seconds(x):
     return None
 
 
-_MARGIN_WORDS = {"NEZ": 0.05, "CTE": 0.1, "CT": 0.1, "COURTE TETE": 0.1, "TETE": 0.2, "T": 0.2,
-                 "CE": 0.25, "COURTE ENCOLURE": 0.25, "ENCOLURE": 0.3, "E": 0.3, "ENC": 0.3}
+_MARGIN_WORDS = {"NEZ": 0.05, "UN NEZ": 0.05, "CTE": 0.1, "CT": 0.1, "COURTE TETE": 0.1, "TETE": 0.2, "T": 0.2,
+                 "CE": 0.25, "COURTE ENCOLURE": 0.25, "ENCOLURE": 0.3, "E": 0.3, "ENC": 0.3,
+                 "DEAD HEAT": 0.0, "DEAD HEAT ALT": 0.0}
 
 
 def parse_margin(s):
-    """'1 L 1/2' -> 1.5 ; '3/4' -> .75 ; 'Tête' -> .2 ; None si inconnu (ex 'ALL', distancé)."""
+    """Écart avec le précédent -> longueurs. Accepte le texte ('1 L 1/2', 'Tête') ET la fiche envoyée par le PMU
+    ({'knownValue': 'ENCOLURE', 'rawValue': 'Encolure'}). None si inconnu (ex 'Loin', distancé)."""
     if s is None:
         return None
+    if isinstance(s, dict):                                  # format réel du PMU : on lit le texte brut (sinon la valeur connue)
+        s = s.get("rawValue") or s.get("knownValue")
+        if s is None:
+            return None
     if isinstance(s, (int, float)):
         return float(s)
-    t = re.sub(r"[^A-Z0-9/ .,]", "", str(s).upper().replace("É", "E").replace("Ê", "E")).strip()
+    t = unicodedata.normalize("NFKD", str(s)).encode("ascii", "ignore").decode().upper()
+    t = re.sub(r"[^A-Z0-9/ .,]", " ", t.replace("-", " ").replace("_", " ")).strip()
+    t = re.sub(r"\s+", " ", t)
     if t in _MARGIN_WORDS:
         return _MARGIN_WORDS[t]
     tot, ok = 0.0, False

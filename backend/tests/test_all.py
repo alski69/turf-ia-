@@ -747,3 +747,20 @@ def test_shoes_parsing_reads_mixed_forms_and_negative_label_is_explicit():
     assert parse_shoes("PROTEGE_ANTERIEURS") == "FERRE" and parse_shoes("PROTEGE_ANTERIEURS_POSTERIEURS") == "FERRE"
     assert parse_shoes(None) == "FERRE" and parse_shoes("SANS") == "FERRE"
     assert LABELS["shoe_d4"] == "déferré 4 pieds" and NEG_LABELS["shoe_d4"] == "pas déferré des 4 pieds"
+
+
+def test_margin_parser_reads_pmu_dicts_and_short_margins():
+    pm = pmu.parse_margin
+    assert pm({"knownValue": "ENCOLURE", "rawValue": "Encolure"}) == .3
+    assert pm({"knownValue": "INCONNU", "rawValue": "Courte tête"}) == .1 and pm({"knownValue": "INCONNU", "rawValue": "Tête"}) == .2
+    assert pm({"knownValue": "UN_NEZ", "rawValue": "Nez"}) == .05 and pm({"knownValue": "INCONNU", "rawValue": "Courte encolure"}) == .25
+    assert pm({"knownValue": "UNE_LONGUEUR_ET_DEMIE", "rawValue": "1 L 1/2"}) == 1.5 and pm({"rawValue": "3/4 L"}) == .75
+    assert pm({"knownValue": "DEAD_HEAT_ALT", "rawValue": "Dead-heat"}) == 0.0
+    assert pm({"knownValue": "LOIN", "rawValue": "Loin"}) is None and pm(None) is None
+    assert pm("1 L 1/2") == 1.5 and pm("Tête") == .2 and pm("ALL") is None
+    js = {"participants": [{"coursesCourues": [{"date": 1_760_000_000_000, "hippodrome": "X", "distance": 1600, "nomPrix": "P", "discipline": "PLAT",
+          "participants": [{"nomCheval": "A", "place": {"place": 1}}, {"nomCheval": "B", "place": {"place": 2}, "distanceAvecPrecedent": {"rawValue": "Tête"}},
+                           {"nomCheval": "C", "place": {"place": 3}, "distanceAvecPrecedent": {"rawValue": "1 L"}}]}]}]}
+    (hr, rows), = pmu.parse_perf(js, "PLAT")
+    m = {r["name"]: r["margin"] for r in rows}
+    assert m == {"A": 0.0, "B": .2, "C": 1.2}                      # une tête ne casse plus la chaîne des écarts

@@ -15,7 +15,7 @@ def target_day():
 
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="turf")
-    ap.add_argument("cmd", choices=["collect", "predict", "results", "train", "export", "daily", "nightly", "evening", "morning", "odds", "zebackfill", "ztlines", "backfill", "replay", "repair", "fixhist", "demo"])
+    ap.add_argument("cmd", choices=["collect", "predict", "results", "train", "export", "daily", "nightly", "evening", "morning", "odds", "zebackfill", "ztlines", "diag", "backfill", "replay", "repair", "fixhist", "demo"])
     ap.add_argument("--date", default=None)
     ap.add_argument("--days", type=int, default=30)
     ap.add_argument("--no-history", action="store_true")
@@ -101,6 +101,19 @@ def main(argv=None):
             print(d, r)
         pub = target_day()                       # le site est redéployé à chaque exécution : on republie le jour courant
         print({"date": pub, "races_exported": export.publish_day(conn, pub, predict=False)}); export.export_stats(conn)
+    elif a.cmd == "diag":                        # diagnostic en lecture seule : valeurs brutes de ferrure envoyées par le PMU
+        import collections
+        base = f"/programme/{pmu()._ddmmyyyy(day)}"
+        cnt, sample = collections.Counter(), {}
+        for r in pmu().parse_programme(pmu().get_json(base), day):
+            if r["discipline"] not in ("ATTELE", "MONTE"):
+                continue
+            js = pmu().get_json(f"{base}/R{r['reunion']}/C{r['course']}/participants") or {}
+            for p in js.get("participants") or []:
+                keys = {k: v for k, v in p.items() if any(w in k.lower() for w in ("ferr", "plaq", "prot", "equip"))}
+                cnt[json.dumps(keys, sort_keys=True)] += 1
+        for k, v in cnt.most_common(30):
+            print("DIAG", v, k)
     elif a.cmd == "ztlines":                     # historique complet (Zone-Turf) des partants du jour/de demain -> lignes directes/indirectes
         from .collect import zoneturf
         paris = dt.datetime.now(ZoneInfo("Europe/Paris")).date().isoformat()

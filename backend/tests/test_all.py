@@ -764,3 +764,19 @@ def test_margin_parser_reads_pmu_dicts_and_short_margins():
     (hr, rows), = pmu.parse_perf(js, "PLAT")
     m = {r["name"]: r["margin"] for r in rows}
     assert m == {"A": 0.0, "B": .2, "C": 1.2}                      # une tête ne casse plus la chaîne des écarts
+
+
+def test_backtest_helpers_and_readonly(conn):
+    import numpy as np
+    from turf import backtest
+    rs = []
+    for i in range(30):
+        p = np.array([0.5, 0.3, 0.2]); m = np.array([0.4, 0.4, 0.2])
+        rs.append({"race_id": f"r{i}", "date": f"2026-01-{i % 28 + 1:02d}", "discipline": "plat", "real": True, "p": p, "m": m, "w": i % 3, "top3": {0, 1, 2}})
+    rs.sort(key=lambda r: r["date"])
+    assert backtest.blend(rs[0], 1.0) == pytest.approx(rs[0]["p"], abs=1e-6)
+    assert backtest.blend(rs[0], 0.0) == pytest.approx(rs[0]["m"], abs=1e-6)
+    g = backtest.bootstrap_gap(rs)
+    assert g["n"] == 30 and g["ci95"][0] <= g["gap"] <= g["ci95"][1]
+    assert backtest.metrics(rs)["priced_races"] == 30
+    assert backtest.report(conn)["real_races"] == 0          # base vide : aucun plantage, aucune écriture

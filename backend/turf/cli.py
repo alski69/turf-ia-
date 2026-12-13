@@ -15,7 +15,7 @@ def target_day():
 
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="turf")
-    ap.add_argument("cmd", choices=["collect", "predict", "results", "train", "export", "daily", "nightly", "evening", "morning", "odds", "zebackfill", "ztlines", "diag", "backfill", "replay", "repair", "fixhist", "demo"])
+    ap.add_argument("cmd", choices=["collect", "predict", "results", "train", "export", "daily", "nightly", "evening", "morning", "odds", "zebackfill", "ztlines", "diag", "backtest", "backfill", "replay", "repair", "fixhist", "demo"])
     ap.add_argument("--date", default=None)
     ap.add_argument("--days", type=int, default=30)
     ap.add_argument("--no-history", action="store_true")
@@ -139,8 +139,13 @@ def main(argv=None):
                 print(zoneturf.collect_lines(conn, d, left))
             except Exception as e:
                 print({"date": d, "zoneturf": "indisponible", "error": str(e)})
+        from . import maintenance                                # l'historique Zone-Turf (dates exactes) ne doit pas recréer de doublons
+        print(maintenance.merge_duplicate_hist(conn))
         pub = target_day()
         print({"date": pub, "races_exported": export.publish_day(conn, pub, predict=False)}); export.export_stats(conn)
+    elif a.cmd == "backtest":                    # banc d'essai hors échantillon (lecture seule) : rien n'est modifié ni publié
+        from . import backtest
+        print(json.dumps(backtest.report(conn, window_days=a.days, stability=a.limit or 0), ensure_ascii=False, indent=1))
     elif a.cmd == "odds":                        # journée : rafraîchit uniquement les cotes PMU et republie (aucun recalcul stocké)
         day = target_day()
         try:

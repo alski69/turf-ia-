@@ -14,7 +14,7 @@ SPECS = {
     "PLAT": {
         "label": "Plat",
         "weights": {**COMMON, "going_apt": 0.30, "hv": 0.50, "weight_neg": 0.25, "wdelta": 0.20,
-                    "speed_peak": 0.30, "draw_adv": 0.25},
+                    "speed_peak": 0.30, "draw_adv": 0.25, "hv_diff": 0.0, "hv_delta": 0.0},   # hv_* : calculées et stockées mais à poids 0 (mesure hors échantillon : -0,003 de log-loss, voir backtest),
         "going_features": ["going_apt"],
         "peak_age": 4,
     },
@@ -50,7 +50,7 @@ LABELS = {
     "form": "forme récente", "win_rate": "taux de victoire", "place_rate": "régularité à l'arrivée",
     "earn_start": "gains/course", "rest": "fraîcheur", "age_fit": "âge idéal", "dist_apt": "aptitude distance",
     "track_apt": "affinité hippodrome", "going_apt": "aptitude terrain", "jockey_rate": "réussite jockey/driver",
-    "trainer_rate": "réussite entraîneur", "jockey90": "jockey en forme (90 j)", "duo_rate": "duo jockey/entraîneur réussi", "tandem_rate": "complicité cheval/jockey",
+    "trainer_rate": "réussite entraîneur", "jockey90": "jockey en forme (90 j)", "hv_diff": "valeur supérieure au poids imposé", "hv_delta": "valeur en hausse", "duo_rate": "duo jockey/entraîneur réussi", "tandem_rate": "complicité cheval/jockey",
     "line_rating": "lignes (battus/battants)", "h2h_net": "confrontations directes", "market": "marché",
     "hv": "valeur handicap", "weight_neg": "poids porté léger", "wdelta": "remise de poids",
     "speed_peak": "vitesse de pointe", "draw_adv": "avantage de corde", "rk_best": "meilleure réduction km",

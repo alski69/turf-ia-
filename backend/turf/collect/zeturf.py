@@ -100,7 +100,7 @@ def parse_race(html, date_iso, reunion, course):
             "jockey": _txt(tr.select_one("span.jockey")) or None, "trainer": (others[-1] if others else None) or None,
             "music": re.sub(r"\s+", "", _txt(tr.select_one("td.musique"))) or None,      # « 4p 7p (25) » -> « 4p7p(25) » (format PMU)
             "weight": float(wm.group(1)) if wm else None, "draw": int(dr.group()) if dr else None,
-            "extra_dist": 0, "shoes": "FERRE", "blinkers": 0, "unraced": 0, "odds": None, "odds_ref": None, "status": "PARTANT"}
+            "extra_dist": 0, "shoes": None, "blinkers": 0, "unraced": 0, "odds": None, "odds_ref": None, "status": "PARTANT"}
         if num in seen:                               # une course terminée a 2 tableaux (arrivée, partants) : on garde la ligne la plus complète
             old = next(r for r in runners if r["num"] == num)
             if sum(v is not None for v in row.values()) > sum(v is not None for v in old.values()):

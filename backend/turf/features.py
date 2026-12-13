@@ -100,8 +100,9 @@ def _draw_bias(conn, race):
 
 
 def _last_shoes(conn, key, before):
+    # ferrure CONNUE seulement : les partants ZEturf n'ont pas de ferrure fiable (anciennement « FERRE » par défaut -> faux signal)
     r = conn.execute("""SELECT shoes FROM runners JOIN races USING(race_id) WHERE horse_key=? AND date<?
-        AND runners.status='PARTANT' ORDER BY date DESC LIMIT 1""", (key, before)).fetchone()
+        AND runners.status='PARTANT' AND shoes IS NOT NULL AND COALESCE(races.source,'')<>'ZETURF' ORDER BY date DESC LIMIT 1""", (key, before)).fetchone()
     return r["shoes"] if r else None
 
 
@@ -130,7 +131,7 @@ def build_raw(conn, race: dict, runners: list[dict]):
     inv = [1 / r["odds"] for r in runners if r.get("odds")]
     overround = sum(inv) if len(inv) == len(runners) and inv else None
     raw = {}
-    ctx = {"conn": conn, "race": race, "D": D, "draw_bias": draw_b, "mdiscs": mdiscs,
+    ctx = {"conn": conn, "race": race, "runners": runners, "D": D, "draw_bias": draw_b, "mdiscs": mdiscs,
            "last_shoes": lambda k: _last_shoes(conn, k, race["date"]),
            "start_apt": lambda k, m: _start_apt(conn, k, m, race["date"])}
     for r in runners:

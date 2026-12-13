@@ -25,9 +25,11 @@ def load(conn, real_only=True):
     rows = db.rows(conn, """SELECT r.race_id, r.date, r.discipline, x.num, x.odds, x.finish_pos, p.p_win, p.p_pub FROM runners x
                             JOIN races r USING(race_id) JOIN predictions p ON p.race_id=x.race_id AND p.num=x.num
                             WHERE r.status='SETTLED' AND x.status='PARTANT' ORDER BY r.date, r.race_id, x.num""")
-    by = defaultdict(list)
+    by, snaps = defaultdict(list), defaultdict(list)
     for r in rows:
         by[r["race_id"]].append(r)
+    for s in db.rows(conn, "SELECT race_id, num, odds FROM odds_snapshot"):
+        snaps[s["race_id"]].append(s)
     out = []
     for rid, L in by.items():
         if (real_only and rid not in real) or len(L) < 4:
@@ -37,9 +39,12 @@ def load(conn, real_only=True):
             continue
         p = np.array([max(x["p_win"] or 0.0, 1e-9) for x in L]); p = p / p.sum()
         m = None
-        if all(x["odds"] for x in L):
+        snap = {s["num"]: s["odds"] for s in snaps.get(rid, [])}
+        if len(snap) == len(L) and all(x["num"] in snap for x in L):          # cotes photographiées ~T-30 : le marché « utile »
+            inv = np.array([1.0 / snap[x["num"]] for x in L]); m = inv / inv.sum()
+        elif all(x["odds"] for x in L):
             inv = np.array([1.0 / x["odds"] for x in L]); m = inv / inv.sum()
-        out.append({"race_id": rid, "date": L[0]["date"], "discipline": L[0]["discipline"], "real": rid in real, "p": p, "m": m,
+        out.append({"race_id": rid, "date": L[0]["date"], "discipline": L[0]["discipline"], "real": rid in real, "p": p, "m": m, "snap": bool(snap),
                     "pub": (lambda q: q / q.sum())(np.array([max(x["p_pub"] if x["p_pub"] else x["p_win"] or 0.0, 1e-9) for x in L])),
                     "w": win[0], "top3": {i for i, x in enumerate(L) if x["finish_pos"] and x["finish_pos"] <= 3}})
     return sorted(out, key=lambda r: (r["date"], r["race_id"]))
@@ -167,7 +172,12 @@ def report(conn, window_days=30, stability=0):
 
 
 # --- apprentissage du poids du modèle face au marché (utilisé par engine via l'état « market_alpha ») -------------------------------
-MIN_DISC, MIN_POOL, MIN_GAIN, STEP = 40, 60, 0.02, 0.25
+MIN_DISC, MIN_GAIN, STEP = 40, 0.01, 0.10
+
+
+def _floor(n):
+    """Poids minimal du modèle selon le volume de courses réelles cotées de la discipline : jamais de marché pur sur un petit échantillon."""
+    return 0.5 if n < 300 else 0.25 if n < 600 else 0.0
 
 
 def _best_alpha(rs):
@@ -179,25 +189,34 @@ def _best_alpha(rs):
     return best, float(d.mean()), float(np.percentile(bs, 2.5))
 
 
-def learn_market_alpha(conn, apply=True):
-    """alpha = poids du modèle (1 = modèle seul, 0 = marché pur). Garde-fous : échantillon minimal, gain > 0,02 de log-loss ET borne basse
-    de l'IC à 95 % > 0, sinon alpha reste à 1 ; variation limitée à 0,25 par mise à jour ; discipline trop petite -> alpha de l'ensemble."""
+def learn_market_alpha(conn, apply=True, today=None):
+    """alpha = poids du modèle (1 = modèle seul, 0 = marché pur). Garde-fous :
+    - discipline < 40 courses cotées : pas de mélange appris (alpha = 1), on n'emprunte pas l'ensemble ;
+    - gain de log-loss > 0,01 ET borne basse de l'IC95 % > 0, sinon alpha vise 1 ;
+    - plancher selon le volume (0,5 sous 300 courses, 0,25 sous 600) ;
+    - au plus UNE mise à jour par jour, de 0,10 maximum."""
+    today = today or __import__("datetime").date.today().isoformat()
     rs = [r for r in load(conn) if r["m"] is not None]
     out = {"priced_races": len(rs)}
-    pool = None
-    if len(rs) >= MIN_POOL:
-        pool = _best_alpha(rs)
-    for disc in sorted({r["discipline"] for r in rs} | {"ATTELE", "MONTE", "PLAT", "OBSTACLE"}):
+    for disc in ("ATTELE", "MONTE", "PLAT", "OBSTACLE"):
         sub = [r for r in rs if r["discipline"] == disc]
-        res, src = (_best_alpha(sub), "discipline") if len(sub) >= MIN_DISC else (pool, "ensemble")
         cur = db.get_state(conn, disc, "market_alpha", 1.0)
-        if res is None:
-            out[disc] = {"alpha": cur, "n": len(sub), "kept": "échantillon insuffisant"}
+        fl = _floor(len(sub))
+        cur = min(max(cur, fl), 1.0)                                   # un état antérieur sous le plancher est ramené au plancher
+        if len(sub) < MIN_DISC:
+            if apply:
+                db.set_state(conn, disc, "market_alpha", 1.0)
+            out[disc] = {"alpha": 1.0, "n": len(sub), "kept": "échantillon insuffisant"}
             continue
-        best, gain, low = res
+        best, gain, low = _best_alpha(sub)
         target = best if (gain > MIN_GAIN and low > 0) else 1.0
-        new = round(min(max(target, cur - STEP), cur + STEP), 2)
-        out[disc] = {"alpha": new, "target": target, "gain_logloss": round(gain, 3), "ci_low": round(low, 3), "n": len(sub), "from": src}
+        target = max(target, fl)
+        last = db.get_state(conn, disc, "market_alpha_date", None)
+        new = cur if last == today else round(min(max(target, cur - STEP), cur + STEP), 2)
+        out[disc] = {"alpha": new, "target": target, "gain_logloss": round(gain, 3), "ci_low": round(low, 3), "n": len(sub), "floor": fl,
+                     "updated": last != today}
         if apply:
             db.set_state(conn, disc, "market_alpha", new)
+            if last != today:
+                db.set_state(conn, disc, "market_alpha_date", today)
     return out

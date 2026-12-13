@@ -152,6 +152,8 @@ def main(argv=None):
         day = target_day()
         try:
             print(pmu().collect_day(conn, day, history=False))
+            from . import snapshot
+            print(snapshot.take(conn))                    # photo des cotes ~T-30 (mesure uniquement, rien d'affiché)
             for d in {day, dt.datetime.now(ZoneInfo("Europe/Paris")).date().isoformat()}:     # + aujourd'hui si on publie déjà demain
                 print(pmu().refresh_arrivals(conn, d))        # arrivées PMU affichées dès qu'elles tombent
         except Exception as e:                   # PMU momentanément indisponible : on republie l'existant sans erreur

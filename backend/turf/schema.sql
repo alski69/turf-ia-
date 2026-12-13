@@ -58,6 +58,10 @@ CREATE TABLE IF NOT EXISTS post_mortem(
   race_id TEXT NOT NULL, num INTEGER NOT NULL,
   pred_rank INTEGER, actual_pos INTEGER, tags TEXT, note TEXT,
   PRIMARY KEY(race_id, num));
+-- instantané des cotes proche de T-30 : réservé à la MESURE (backtest), jamais affiché ni utilisé pour figer un pronostic
+CREATE TABLE IF NOT EXISTS odds_snapshot(
+  race_id TEXT, num INTEGER, odds REAL, minutes_before REAL, taken_at TEXT,
+  PRIMARY KEY(race_id, num));
 CREATE TABLE IF NOT EXISTS race_metrics(
   race_id TEXT PRIMARY KEY, date TEXT, discipline TEXT,
   winner_rank INTEGER, winner_p REAL, top3_hits INTEGER, logloss REAL, role_hit TEXT);

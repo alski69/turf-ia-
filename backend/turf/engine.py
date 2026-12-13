@@ -33,7 +33,7 @@ def softmax(scores, T):
     return e / e.sum()
 
 
-GBM_SKIP = {"jockey90", "duo_rate"}      # variables ajoutées après l'entraînement des modèles GBM existants : hors GBM (compatibilité)
+GBM_SKIP = {"jockey90", "duo_rate", "hv_diff", "hv_delta"}      # variables ajoutées après l'entraînement des modèles GBM existants : hors GBM (compatibilité)
 
 
 def gbm_matrix(disc, race, z, nums):

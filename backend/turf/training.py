@@ -50,7 +50,15 @@ def train(conn, disc):
     P_h = [softmax(z @ np.array([W[k] for k in feature_names(disc)]), T) for z in Z[cut:]]
     ll_g, ll_h = _winner_ll(P_g, y[cut:]), _winner_ll(P_h, y[cut:])
     gain = ll_h - ll_g
-    alpha = 0.0 if gain <= 0 else min(0.75, 0.25 + 2 * gain) * min(1.0, n / 400)
+    target = 0.0 if gain <= 0 else min(0.75, 0.25 + 2 * gain) * min(1.0, n / 400)
+    # garde-fou : gain de log-loss > 0,01 ET borne basse de l'IC bootstrap 95 % > 0 ; variation limitée à 0,10 par ré-entraînement
+    d = np.array([-math.log(max(ph[yy == 1][0], 1e-4)) + math.log(max(pg[yy == 1][0], 1e-4)) for ph, pg, yy in zip(P_h, P_g, y[cut:])])
+    rng = np.random.default_rng(5)
+    low = float(np.percentile([d[rng.integers(0, len(d), len(d))].mean() for _ in range(400)], 2.5)) if len(d) >= 10 else -1.0
+    if not (gain > 0.01 and low > 0):
+        target = 0.0
+    prev = db.get_state(conn, disc, "gbm_alpha", 0.0)
+    alpha = round(min(max(target, prev - 0.10), prev + 0.10), 3)
     final = mk().fit(np.vstack(X), np.concatenate(y))
     MODEL_DIR.mkdir(parents=True, exist_ok=True)
     with gzip.open(MODEL_DIR / f"{disc}.pkl.gz", "wb") as f:

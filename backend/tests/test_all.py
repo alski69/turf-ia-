@@ -786,12 +786,31 @@ def test_market_alpha_guardrails(conn, monkeypatch):
     import numpy as np
     from turf import backtest
     rs = []
-    for i in range(80):           # le marché a toujours raison, le modèle toujours tort -> alpha doit baisser, mais d'un pas limité
+    for i in range(80):           # le marché a toujours raison, le modèle toujours tort
         rs.append({"race_id": f"r{i}", "date": "2026-01-01", "discipline": "ATTELE", "real": True, "p": np.array([0.2, 0.6, 0.2]),
                    "pub": np.array([0.2, 0.6, 0.2]), "m": np.array([0.7, 0.2, 0.1]), "w": 0, "top3": {0}})
     monkeypatch.setattr(backtest, "load", lambda c, real_only=True: rs)
-    out = backtest.learn_market_alpha(conn)
-    assert out["ATTELE"]["alpha"] == 0.75 and db.get_state(conn, "ATTELE", "market_alpha", 1.0) == 0.75
-    assert out["PLAT"]["alpha"] == 0.75                     # discipline vide -> alpha de l'ensemble, même pas borné
+    db.set_state(conn, "ATTELE", "market_alpha", 0.0)              # état antérieur effondré -> ramené au plancher 0,5
+    out = backtest.learn_market_alpha(conn, today="2026-02-01")
+    assert out["ATTELE"]["alpha"] == 0.5                          # plancher (80 courses < 300)
+    assert out["PLAT"]["alpha"] == 1.0 and out["PLAT"]["kept"] == "échantillon insuffisant"
+    again = backtest.learn_market_alpha(conn, today="2026-02-01")  # même jour : pas de 2e mise à jour
+    assert again["ATTELE"]["alpha"] == 0.5 and not again["ATTELE"]["updated"]
+    db.set_state(conn, "ATTELE", "market_alpha", 1.0); db.set_state(conn, "ATTELE", "market_alpha_date", None)
+    assert backtest.learn_market_alpha(conn, today="2026-02-02")["ATTELE"]["alpha"] == 0.9   # pas de 0,10 depuis 1,0
     monkeypatch.setattr(backtest, "load", lambda c, real_only=True: rs[:30])
-    assert backtest.learn_market_alpha(conn)["ATTELE"]["kept"] == "échantillon insuffisant"
+    assert backtest.learn_market_alpha(conn, today="2026-02-03")["ATTELE"]["kept"] == "échantillon insuffisant"
+
+
+def test_snapshot_t30_keeps_closest_and_backtest_uses_it(conn):
+    import datetime as dt
+    from turf import snapshot
+    now = dt.datetime(2026, 1, 1, 12, 0, tzinfo=dt.timezone.utc)
+    ms = lambda m: (now + dt.timedelta(minutes=m)).timestamp() * 1000
+    conn.execute("INSERT INTO races(race_id,date,discipline,status,start_ts) VALUES('R1','2026-01-01','PLAT','SCHEDULED',?)", (ms(80),))
+    for n in range(1, 6):
+        conn.execute("INSERT INTO runners(race_id,num,horse_key,name,status,odds) VALUES('R1',?,?,?,'PARTANT',?)", (n, f"h{n}", f"H{n}", 2.0 + n))
+    conn.commit()
+    assert snapshot.take(conn, now)["snapshots"] == 1                       # photo à T-80
+    assert snapshot.take(conn, now + dt.timedelta(minutes=50))["snapshots"] == 1   # T-30 : plus proche -> remplace
+    assert snapshot.take(conn, now + dt.timedelta(minutes=70))["snapshots"] == 0   # T-10 : plus loin de T-30 que la photo gardée -> ignorée

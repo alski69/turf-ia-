@@ -138,7 +138,7 @@ def _rate(conn, where, args):
 
 def _last_run(conn, key, before):
     r = conn.execute("""SELECT shoes, jockey FROM runners JOIN races USING(race_id) WHERE horse_key=? AND date<?
-        AND runners.status='PARTANT' ORDER BY date DESC LIMIT 1""", (key, before)).fetchone()
+        AND runners.status='PARTANT' AND COALESCE(races.source,'')<>'ZETURF' ORDER BY date DESC LIMIT 1""", (key, before)).fetchone()
     return dict(r) if r else None
 
 
@@ -152,8 +152,8 @@ def triggers(conn, race, rrows):
         last = _last_run(conn, k, d0)
         if last:
             # ferrure
-            s_now, s_old = r.get("shoes") or "FERRE", last.get("shoes") or "FERRE"
-            if s_now != s_old:
+            s_now, s_old = r.get("shoes"), last.get("shoes")
+            if s_now and s_old and s_now != s_old:           # ferrure inconnue d'un côté (ZEturf) : aucun changement affirmé
                 n_all, _ = _rate(conn, "horse_key=? AND date<?", (k, d0))
                 n_d, _ = _rate(conn, "horse_key=? AND date<? AND shoes LIKE 'D%'", (k, d0))
                 kind = ("PREMIER_DEFERRE" if s_now.startswith("D") and n_d == 0 and n_all > 0 else

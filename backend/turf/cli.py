@@ -114,6 +114,21 @@ def main(argv=None):
                 cnt[json.dumps(keys, sort_keys=True)] += 1
         for k, v in cnt.most_common(30):
             print("DIAG", v, k)
+        gaps, bad = collections.Counter(), collections.Counter()           # longueurs d'écart (plat) : formats envoyés et formats non lus
+        for r in pmu().parse_programme(pmu().get_json(base), day):
+            if r["discipline"] != "PLAT":
+                continue
+            js = pmu().get_json(f"{base}/R{r['reunion']}/C{r['course']}/performances-detaillees/pretty") or {}
+            for hp in js.get("participants") or []:
+                for cc in hp.get("coursesCourues") or []:
+                    for p in cc.get("participants") or []:
+                        if (p.get("place") or {}).get("place", 0) and (p["place"]["place"] or 0) > 1:
+                            g = p.get("distanceAvecPrecedent")
+                            gaps[str(g)] += 1
+                            if pmu().parse_margin(g) is None:
+                                bad[str(g)] += 1
+        print("DIAG2 écarts les plus fréquents", gaps.most_common(25))
+        print("DIAG2 écarts NON lus", bad.most_common(25), "sur", sum(gaps.values()))
     elif a.cmd == "ztlines":                     # historique complet (Zone-Turf) des partants du jour/de demain -> lignes directes/indirectes
         from .collect import zoneturf
         paris = dt.datetime.now(ZoneInfo("Europe/Paris")).date().isoformat()

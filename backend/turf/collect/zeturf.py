@@ -57,6 +57,25 @@ def _txt(el):
     return re.sub(r"\s+", " ", el.get_text(" ", strip=True)) if el else ""
 
 
+# icône de ferrure ZEturf : <span class="deferres generic-<forme>[_first]"> (+ infobulle « Déferré des 4 fers », « Plaqué des 4 »…).
+# « plaqué » = protégé (le fer est remplacé par une plaque) : traité comme FERRE, exactement comme le PMU (« PROTEGE_… ») ; seul « déferré » compte.
+_ZT_SHOES = {"quatre": "D4", "avant": "DA", "arriere": "DP", "avant-plaque-arriere": "DA", "arriere-plaque-avant": "DP",
+             "plaque-quatre": "FERRE", "plaque-avant": "FERRE", "plaque-arriere": "FERRE"}
+
+
+def parse_shoes_zt(tr, trot):
+    """Ferrure d'une ligne de partant ZEturf -> D4 | DA | DP | FERRE | None.
+    Au trot, l'absence d'icône = ferré normalement (ZEturf n'affiche que les cas particuliers) ; au galop la ferrure n'est pas suivie (None).
+    Une icône inconnue donne None (inconnu), jamais « ferré » par défaut."""
+    sp = tr.select_one("span.deferres")
+    if sp is None:
+        return "FERRE" if trot else None
+    for c in sp.get("class") or []:
+        if c.startswith("generic-"):
+            return _ZT_SHOES.get(c[len("generic-"):].removesuffix("_first"))
+    return None
+
+
 def parse_race(html, date_iso, reunion, course):
     """Page de course -> (meta, runners, arrivée). None si la page n'a pas la forme attendue (on ignore la course, sans planter)."""
     soup = BeautifulSoup(html or "", "html.parser")
@@ -100,7 +119,7 @@ def parse_race(html, date_iso, reunion, course):
             "jockey": _txt(tr.select_one("span.jockey")) or None, "trainer": (others[-1] if others else None) or None,
             "music": re.sub(r"\s+", "", _txt(tr.select_one("td.musique"))) or None,      # « 4p 7p (25) » -> « 4p7p(25) » (format PMU)
             "weight": float(wm.group(1)) if wm else None, "draw": int(dr.group()) if dr else None,
-            "extra_dist": 0, "shoes": None, "blinkers": 0, "unraced": 0, "odds": None, "odds_ref": None, "status": "PARTANT"}
+            "extra_dist": 0, "shoes": parse_shoes_zt(tr, disc in ("ATTELE", "MONTE")), "blinkers": 0, "unraced": 0, "odds": None, "odds_ref": None, "status": "PARTANT"}
         if num in seen:                               # une course terminée a 2 tableaux (arrivée, partants) : on garde la ligne la plus complète
             old = next(r for r in runners if r["num"] == num)
             if sum(v is not None for v in row.values()) > sum(v is not None for v in old.values()):

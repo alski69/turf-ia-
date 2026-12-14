@@ -824,3 +824,16 @@ def test_chain_links_exclude_distant_also_rans():
     trot = [{"horse_key": "w", "place": 1, "rk": 70.0}, {"horse_key": "c", "place": 8, "rk": 70.3},
             {"horse_key": "far", "place": 9, "rk": 72.0}]
     assert lines._contenders(trot, True) == {"w", "c"}                  # 0,3 s/km du vainqueur : gardé
+
+
+def test_zeturf_shoes_icons():
+    from turf.collect import zeturf
+    html = (FX / "zeturf_r2c1.html").read_text()
+    meta, runners, _ = zeturf.parse_race(html, "2026-12-14", 2, 1)
+    sh = {r["name"]: r["shoes"] for r in runners}
+    assert sh["MADONETTE"] == "D4" and sh["MIA CARA BOND"] == "DA" and sh["METALO DU RIF"] == "DP"
+    assert sh["MANAPANIS"] == "FERRE"                    # « Plaqué des 4 » = protégé, pas déferré (même règle que le PMU)
+    from bs4 import BeautifulSoup
+    tr = BeautifulSoup('<tr><td><span class="deferres generic-inconnue"></span></td></tr>', "html.parser")
+    assert zeturf.parse_shoes_zt(tr, True) is None       # icône inconnue : jamais « ferré » par défaut
+    assert zeturf.parse_shoes_zt(BeautifulSoup("<tr></tr>", "html.parser"), False) is None   # galop : non suivi

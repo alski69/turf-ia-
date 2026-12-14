@@ -848,3 +848,23 @@ def test_shoe_change_vs_previous_run(conn):
     assert export._shoe_change(conn, race, {"horse_key": "h", "shoes": "D4"}) == {"from": "FERRE", "to": "D4", "kind": "DEFERRE"}
     assert export._shoe_change(conn, race, {"horse_key": "h", "shoes": "FERRE"}) is None
     assert export._shoe_change(conn, {"discipline": "PLAT", "date": "2026-02-01"}, {"horse_key": "h", "shoes": "D4"}) is None
+
+
+def test_synthese_sentences(conn):
+    from turf import synthese
+    conn.execute("INSERT INTO races(race_id,date,discipline,status,hippodrome,distance) VALUES('P1','2026-01-01','MONTE','SETTLED','LE MANS',2700)")
+    conn.execute("INSERT INTO runners(race_id,num,horse_key,name,status,shoes,jockey,finish_pos) VALUES('P1',1,'h','H','PARTANT','FERRE','A. DUPONT',1)")
+    conn.commit()
+    race = {"race_id": "P2", "date": "2026-02-01", "discipline": "MONTE", "hippodrome": "LE MANS", "distance": 2700}
+    r = {"horse_key": "h", "num": 1, "jockey": "A. DUPONT", "trainer": "T", "name": "H"}
+    d = {"shoe_change": {"from": "FERRE", "to": "D4", "kind": "DEFERRE"}, "odds_trend": "down"}
+    text, tone = synthese.one(conn, race, r, d, [], None)
+    assert "Déferré des 4 alors qu'il était ferré à sa dernière course" in text and tone >= 0
+    assert synthese.one(conn, race, r, {}, [], None)[0].startswith("Pas d'élément marquant")
+    out = synthese.build(conn, race, [r], [{"num": 1, **d}])
+    assert out[1]["text"] and isinstance(out[1]["tone"], int)
+
+
+def test_monte_has_shoe_features():
+    from turf.engine import feature_names, gbm_names
+    assert "shoe_new" in feature_names("MONTE") and "shoe_new" not in gbm_names("MONTE") and "shoe_new" in gbm_names("ATTELE")

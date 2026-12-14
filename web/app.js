@@ -163,6 +163,8 @@ function equipBadges(x, disc) {
   if (x.unraced) out.push('<span class="badge b-new">Inédit</span>');
   return out.join(" ");
 }
+const synHtml = x => x.synthese && x.synthese.text
+  ? `<div class="syn ${x.synthese.tone > 0 ? "pos" : x.synthese.tone < 0 ? "neg" : ""}">💬 ${esc(x.synthese.text)}</div>` : "";
 const SHOE_LBL = {FERRE: "ferré", D4: "déferré 4", DA: "déferré avant", DP: "déferré arrière"};
 const shoeChange = x => {
   const c = x.shoe_change;
@@ -342,6 +344,7 @@ async function detailImpl(id) {
         <span class="mut">Vict. ${pct((x.p_pub ?? x.p_win) || 0)} · Top3 ${pct(x.p_top3 || 0)}</span></div>
       <div class="bar"><i style="width:${(100 * ((x.p_pub ?? x.p_win) || 0) / maxp).toFixed(0)}%"></i></div>
       ${x.shoe_change ? `<div>${shoeChange(x)}</div>` : ""}
+      ${synHtml(x)}
       <div class="chips">${(x.pros || []).map(p => `<span>+ ${esc(p)}</span>`).join("")}${(x.cons || []).map(p => `<span class="neg">− ${esc(p)}</span>`).join("")}</div>
       ${x.post_mortem ? `<div class="mut">Analyse post-course : ${esc(x.post_mortem)}</div>` : ""}
     </div>`).join("");
@@ -394,6 +397,7 @@ function horseImpl(id, num) {
     <div class="card"><div class="row"><span class="num">${x.num}</span><b class="big sp">${esc(x.name)}</b>
       ${x.role ? `<span class="pill ${x.role}">${x.role}</span>` : ""}${x.finish_pos ? `<span class="${x.finish_pos <= 3 ? "ok" : "mut"}">${x.finish_pos}ᵉ</span>` : ""}</div>
       <div class="mut">${esc(x.jockey || "")} ${x.odds ? `<span class="cote">cote ${cote(x.odds)}</span>${trendIc(x.odds_trend)}` : '<span class="mut">cote N/C</span>'}${favTag(x)}</div>
+      ${synHtml(x)}${x.shoe_change ? `<div>${shoeChange(x)}</div>` : ""}
       <div class="row" style="margin-top:6px"><span>Confiance <b>${(x.confidence || 0).toFixed(0)}%</b></span><span class="sp"></span>
         <span class="mut">Vict. ${pct((x.p_pub ?? x.p_win) || 0)} · Top3 ${pct(x.p_top3 || 0)}</span></div>
       <div class="bar"><i style="width:${(100 * ((x.p_pub ?? x.p_win) || 0) / maxp).toFixed(0)}%"></i></div>

@@ -1,7 +1,7 @@
 """Export JSON statique consommé par la PWA (hébergée gratuitement sur GitHub Pages)."""
 from __future__ import annotations
 import json, pathlib, datetime as dt
-from . import db, engine, config, music, opportunity, expert, outsider
+from . import db, engine, config, music, opportunity, expert, outsider, synthese
 from .features import trainer_context, race_inputs
 
 
@@ -145,6 +145,9 @@ def export_day(conn, date_iso, out=None, predict=True, main=True):
             d["odds_ref"] = ref
             d["odds_trend"] = (None if not (d.get("odds") and ref) else "down" if d["odds"] < ref * 0.9 else "up" if d["odds"] > ref * 1.1 else "flat")
             d["fav_rank"] = favs.get(d["num"])
+        syn = synthese.build(conn, race, rrows, res["runners"])
+        for d in res["runners"]:
+            d["synthese"] = syn.get(d["num"])
         fav = next(({"num": n, "name": names.get(n), "odds": o} for o, n in priced[:1]), None)
         # référence des lignes : favori du marché (cotes PMU) ; à défaut, tête de notre propre pronostic (indiqué comme tel)
         ref_kind, ref_num = ("market", fav["num"]) if fav else ("model", res["runners"][0]["num"] if res["runners"] else None)

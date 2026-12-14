@@ -55,7 +55,22 @@ function showError(err, retry) {
 }
 window.addEventListener("error", e => { if ($("#app") && /^Chargement/.test($("#app").textContent.trim())) showError(e.error || e.message); });
 window.addEventListener("unhandledrejection", e => { if ($("#app") && /^Chargement/.test($("#app").textContent.trim())) showError(e.reason); });
-function hhmm(ts) { return ts ? new Date(ts).toLocaleTimeString("fr-FR", {hour: "2-digit", minute: "2-digit"}) : ""; }
+// heures toujours à l'heure de Paris (celle des courses), quel que soit le fuseau du téléphone
+function hhmm(ts) { return ts ? new Date(ts).toLocaleTimeString("fr-FR", {hour: "2-digit", minute: "2-digit", timeZone: "Europe/Paris"}) : ""; }
+// état des cotes d'une course : pronostic PROVISOIRE tant que toutes les cotes ne sont pas là ; sinon heure du dernier relevé
+function oddsState(r, nRun) {
+  if (!r || r.source === "ZETURF") return "";
+  const done = r.winner || (r.runners || []).some(x => x.finish_pos);
+  if (done) return "";
+  const n = nRun ?? (r.runners ? r.runners.length : r.n) ?? 0, oc = r.odds_count || 0;
+  const started = r.start_ts && Date.now() >= r.start_ts;
+  if (oc < n) return `<div class="vsbox warn">⚠️ <b>Pronostic provisoire</b> : ${oc ? `cotes encore incomplètes (${oc}/${n})` : "calculé sans les cotes (pas encore publiées par le PMU)"}.`
+    + (started ? "" : " Il est recalculé automatiquement à chaque relevé des cotes ; c'est la dernière version avant le départ qui est gardée dans la Mémoire.") + "</div>";
+  if (!r.odds_at) return "";
+  const age = (Date.now() - new Date(r.odds_at).getTime()) / 60000;
+  const stale = !started && age > 75;
+  return `<div class="mut">Cotes PMU relevées à <b>${hhmm(r.odds_at)}</b>${stale ? ` <span class="stale">· il y a ${age >= 120 ? Math.floor(age / 60) + " h " + String(Math.round(age % 60)).padStart(2, "0") : Math.round(age) + " min"} : vérifiez la cote sur le PMU avant de jouer</span>` : ""}</div>`;
+}
 
 const parisToday = () => new Date().toLocaleDateString("en-CA", {timeZone: "Europe/Paris"});
 const addDays = (iso, n) => { const d = new Date(iso + "T12:00:00Z"); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
@@ -66,7 +81,9 @@ async function loadDay(day) {
   const ix = (day && await j(`data/index-${day}.json`)) || await j("data/index.json");
   state.index = ix; state.day = ix ? ix.date : null;
   const longD = ix ? new Date(ix.date + "T12:00:00").toLocaleDateString("fr-FR", {weekday: "long", day: "numeric", month: "long"}) : "";
-  $("#date").textContent = !ix ? "" : ix.date > parisToday() ? "Pronostics de demain · " + longD : ix.date === parisToday() ? "Pronostics du jour · " + longD : "Courses du " + longD;
+  const noOdds = ix && !(ix.races || []).some(r => r.odds_count);
+  $("#date").textContent = !ix ? "" : ix.date > parisToday() ? "Pronostics de demain (provisoires : sans les cotes) · " + longD
+    : ix.date === parisToday() ? "Pronostics du jour" + (noOdds ? " (provisoires : cotes pas encore publiées)" : "") + " · " + longD : "Courses du " + longD;
   const ds = (state.days && state.days.days) || [];
   const hasTomorrow = ds.some(d => d > parisToday());
   $("#days").innerHTML = (ds.length > 1 ? "Jour : " + ds.slice().reverse().map(d => `<button class="${d === state.day ? "on" : ""}" data-day="${d}">${dayLabel(d)}</button>`).join("") : "")
@@ -341,7 +358,8 @@ async function detailImpl(id) {
   app.innerHTML = `<button class="back" id="back">← Retour</button>
     <div class="card"><div class="big">${esc(r.name || id)}</div>
       <div class="mut">${esc(r.hippodrome)} · ${dist(r.distance)} · ${LABEL[r.discipline] || ""} · ${esc(r.going || "")} ${r.start_mode && r.start_mode !== "NA" ? "· " + esc(r.start_mode.toLowerCase()) : ""}</div>
-      <div class="mut">Modèle ${esc(r.model && r.model.version)} · mélange GBM ${Math.round(((r.model && r.model.gbm_alpha) || 0) * 100)}%</div>
+      <div class="mut">Départ ${hhmm(r.start_ts)} · Modèle ${esc(r.model && r.model.version)} · mélange GBM ${Math.round(((r.model && r.model.gbm_alpha) || 0) * 100)}%</div>
+      ${oddsState(r)}
       <div class="mut">Touchez un cheval pour voir sa musique, son entraîneur et ses lignes.</div></div>` + (expertBlock(r, true) ? `<div class="card">${expertBlock(r, true)}</div>` : "") + (oppBlock(r, true) ? `<div class="card">${oppBlock(r, true)}</div>` : "") + (outsiderBlock(r) ? `<div class="card">${outsiderBlock(r)}</div>` : "") +
     runners.map(x => `<div class="card runner" data-num="${x.num}" role="button" tabindex="0">
       <div class="row"><span class="num">${x.num}</span><b class="sp">${esc(x.name)}</b> ${shoeMini(x, r.discipline)}
@@ -448,7 +466,7 @@ async function reunions(app) {
   state.index.races.forEach(r => (by[r.reunion] ||= {h: r.hippodrome, rs: []}).rs.push(r));
   app.innerHTML = Object.entries(by).map(([k, g]) => `<div class="card race" data-r="${esc(k)}" role="button" tabindex="0">
     <div class="row"><b>R${esc(k)} · ${esc(g.h)}</b>${g.rs[0].source === "ZETURF" ? ' <span class="vs mut">hors PMU</span>' : ""}<span class="sp"></span><span class="chev">›</span></div>
-    <div class="mut">${pl(g.rs.length, "course", "courses")} · ${[...new Set(g.rs.map(r => LABEL[r.discipline]))].join(", ")} · ${g.rs.reduce((a, r) => a + (r.n || 0), 0)} partants${g.rs.some(r => r.winner) ? ` · ${g.rs.filter(r => r.winner).length}/${g.rs.length} terminées` : ""}</div></div>`).join("");
+    <div class="mut">${pl(g.rs.length, "course", "courses")} · ${[...new Set(g.rs.map(r => LABEL[r.discipline]))].join(", ")} · ${g.rs.reduce((a, r) => a + (r.n || 0), 0)} partants${g.rs.some(r => r.winner) ? ` · ${g.rs.filter(r => r.winner).length}/${g.rs.length} terminées` : ""}</div>${g.rs[0].source !== "ZETURF" && g.rs.some(r => !r.winner && (r.odds_count || 0) < (r.n || 0)) ? `<div class="stale">⚠️ Pronostics provisoires : ${g.rs.some(r => r.odds_count) ? "cotes pas encore toutes publiées" : "sans les cotes (pas encore publiées)"}</div>` : ""}</div>`).join("");
   app.querySelectorAll("[data-r]").forEach(el => el.onclick = () => { state.listY = window.scrollY; state.reunion = el.dataset.r; state.pendingY = 0; render(); });
   restoreY();
 }
@@ -494,8 +512,8 @@ async function reunionDetail(app, k) {
   const cmp = {num: (a, b) => a.num - b.num, rank: (a, b) => (a.rank || 99) - (b.rank || 99), odds: (a, b) => (a.odds || 9999) - (b.odds || 9999)}[sm];
   app.innerHTML = `<button class="back" id="back">← Réunions</button><h2>R${esc(k)} · ${esc(list[0]?.hippodrome || "")}</h2>
     <div class="seg">Trier les partants par : ${Object.entries(SORTS).map(([m, l]) => `<button class="${m === sm ? "on" : ""}" data-sort="${m}">${l}</button>`).join("")}</div>` +
-    (full.some(r => r && (r.runners || []).some(x => x.odds)) ? '<div class="mut" style="margin:4px 2px">Cotes PMU actualisées chaque heure · ⭐ favori du marché · ↘ cote en baisse, ↗ en hausse · N/C = pas encore publiée.</div>'
-      : '<div class="card mut">Les cotes du PMU ne sont pas encore publiées pour cette réunion : elles apparaissent ici automatiquement dès leur publication (actualisation chaque heure le jour de la course). N/C = non communiquée.</div>') +
+    (full.some(r => r && (r.runners || []).some(x => x.odds)) ? '<div class="mut" style="margin:4px 2px">Cotes PMU relevées plusieurs fois par jour (heure du dernier relevé sur chaque course) · ⭐ favori du marché · ↘ cote en baisse, ↗ en hausse · N/C = pas encore publiée.</div>'
+      : list[0]?.source === "ZETURF" ? "" : '<div class="card mut">Les cotes du PMU ne sont pas encore publiées pour cette réunion : les pronostics ci-dessous sont <b>provisoires</b> (calculés sans les cotes). Ils sont recalculés automatiquement dès leur publication, plusieurs fois le jour de la course. N/C = non communiquée.</div>') +
     list.map((m, i) => {
       const r = full[i];
       if (!r) return `<div class="card"><b>C${m.course} ${esc(m.name || "")}</b><div class="mut">Détail indisponible.</div></div>`;
@@ -516,6 +534,7 @@ async function reunionDetail(app, k) {
       }).join("")}</div>`;
       return `<div class="card"><div class="row"><b>C${r.course}</b><span class="sp">${esc(r.name || "")}</span><span class="mut">${hhmm(r.start_ts)}</span>${done.length ? ' <span class="vs ok">terminée</span>' : ""}</div>
         <div class="mut">${dist(r.distance)} · ${LABEL[r.discipline] || ""} · ${esc(r.going || "")} · ${all.length} partants</div>
+        ${oddsState(r)}
         ${r.source === "ZETURF" ? '<div class="vsbox warn">Course hors PMU (programme ZEturf) : <b>pronostic indicatif</b> (musique, poids, corde, âge, et lignes quand les chevaux se sont déjà croisés dans nos arrivées recueillies). Historique encore court : « Aucune ligne » signifie ici qu\'on ne les a pas vus ensemble. Pas de cotes.</div>' : ""}
         ${arrBlock}
         <div class="vsbox"><b>Notre pronostic${r.source === "ZETURF" ? " (indicatif)" : ""}</b>${pick}</div>${refLine}${tops}${expertBlock(r, false)}${oppBlock(r, false)}${outsiderBlock(r)}
@@ -538,7 +557,7 @@ async function memoire(app) {
   if (!m || !m.days || !m.days.length) { app.innerHTML = '<div class="card">La mémoire est vide pour l\'instant : elle conserve chaque pronostic donné avant la course avec l\'arrivée réelle. Les premiers apparaîtront dès les premières courses terminées (dès ce soir pour les pronostics d\'aujourd\'hui).</div>'; return; }
   const T = m.days.reduce((a, d) => ({n: a.n + d.races, w: a.w + d.winner_top1, t: a.t + d.winner_top3}), {n: 0, w: 0, t: 0});
   app.innerHTML = `<div class="card"><b>Mémoire</b><div class="mut">${m.days.length} jour${m.days.length > 1 ? "s" : ""} · ${T.n} courses · gagnant en tête de nos pronostics : <b>${pct(T.w / T.n)}</b> · dans nos 3 premiers : <b>${pct(T.t / T.n)}</b></div>
-    <div class="mut">Uniquement de vrais pronostics, donnés avant la course.</div></div>` +
+    <div class="mut">Uniquement de vrais pronostics, donnés avant la course : la dernière version affichée avant le départ, non-partants retirés (à partir du 15/12 ; avant, la version du matin).</div></div>` +
     m.days.map(d => `<div class="card race" data-d="${d.date}" role="button" tabindex="0"><div class="row"><b>${new Date(d.date).toLocaleDateString("fr-FR", {weekday: "long", day: "numeric", month: "long"})}</b><span class="sp"></span><span class="chev">›</span></div>
       <div class="mut">${d.races} courses · gagnant n°1 : ${d.winner_top1} · gagnant dans le top 3 : ${d.winner_top3} · ${(d.top3_hits / d.races).toFixed(1)} chevaux du top 3 retrouvés / course</div></div>`).join("");
   app.querySelectorAll("[data-d]").forEach(el => el.onclick = () => { state.memDay = el.dataset.d; render(); });

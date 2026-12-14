@@ -65,22 +65,15 @@ def settle_race(conn, race_id):
     if not any(r["finish_pos"] == 1 for r in runners):
         return None
     _to_history(conn, race, runners)
-    preds = {p["num"]: p for p in db.rows(conn, "SELECT * FROM predictions WHERE race_id=?", (race_id,))}
+    by_num = {r["num"]: r for r in runners}
+    preds = partant_preds(db.rows(conn, "SELECT * FROM predictions WHERE race_id=?", (race_id,)), by_num)
     conn.execute("UPDATE races SET status='SETTLED' WHERE race_id=?", (race_id,))
-    if len(preds) < 3:
+    winner = next(r for r in runners if r["finish_pos"] == 1)
+    if len(preds) < 3 or winner["num"] not in preds:
         conn.commit(); return {"race_id": race_id, "scored": False}
     disc, n = race["discipline"], len(runners)
     names = feature_names(disc)
-    by_num = {r["num"]: r for r in runners}
-    winner = next(r for r in runners if r["finish_pos"] == 1)
-    actual_top3 = {r["num"] for r in runners if r["finish_pos"] and r["finish_pos"] <= 3}
-    pred_top3 = {k for k, p in preds.items() if p["rank"] <= 3}
-    wp = preds[winner["num"]]["p_win"]
-    role_hit = ",".join(sorted({preds[w["num"]]["role"] for w in runners
-                                if w["finish_pos"] and w["finish_pos"] <= 3 and preds.get(w["num"], {}).get("role")}))
-    db.upsert(conn, "race_metrics", {"race_id": race_id, "date": race["date"], "discipline": disc,
-              "winner_rank": preds[winner["num"]]["rank"], "winner_p": wp, "top3_hits": len(actual_top3 & pred_top3),
-              "logloss": -math.log(max(wp, 1e-4)), "role_hit": role_hit})
+    db.upsert(conn, "race_metrics", metric_row(race, runners, preds))
 
     # --- diagnostic par partant ---
     excused, tag_set = set(), set()
@@ -131,19 +124,38 @@ def settle_race(conn, race_id):
             "tags": sorted(tag_set), "excused": len(excused)}
 
 
+def partant_preds(preds, by_num):
+    """Le pronostic tel que le joueur l'a vu, SANS les non-partants (un non-partant n'a jamais couru : ni perdant, ni gagnant).
+    Rangs recalculés parmi les partants (1, 2, 3...) dans l'ordre du pronostic gardé."""
+    ps = sorted((p for p in preds if p["num"] in by_num), key=lambda p: (p["rank"] or 99, p["num"]))
+    return {p["num"]: {**p, "rank": i + 1} for i, p in enumerate(ps)}
+
+
+def metric_row(race, runners, preds):
+    """Ligne de race_metrics d'une course réglée (partants seulement ; probabilité du gagnant ramenée aux seuls partants)."""
+    winner = next(r for r in runners if r["finish_pos"] == 1)
+    actual_top3 = {r["num"] for r in runners if r["finish_pos"] and r["finish_pos"] <= 3}
+    pred_top3 = {k for k, p in preds.items() if p["rank"] <= 3}
+    tot = sum(p["p_win"] or 0 for p in preds.values()) or 1.0
+    wp = (preds[winner["num"]]["p_win"] or 0) / tot
+    role_hit = ",".join(sorted({preds[w["num"]]["role"] for w in runners
+                                if w["finish_pos"] and w["finish_pos"] <= 3 and preds.get(w["num"], {}).get("role")}))
+    return {"race_id": race["race_id"], "date": race["date"], "discipline": race["discipline"],
+            "winner_rank": preds[winner["num"]]["rank"], "winner_p": wp, "top3_hits": len(actual_top3 & pred_top3),
+            "logloss": -math.log(max(wp, 1e-4)), "role_hit": role_hit}
+
+
 def _to_history(conn, race, runners):
-    """Verse la course réglée dans l'historique (pour les futures lignes / aptitudes)."""
+    """Verse la course réglée dans l'historique (pour les futures lignes / aptitudes). Même course déjà connue (mêmes chevaux,
+    autre source) : complétée ; une autre course au même libellé (« HANDICAP » à l'étranger) n'est jamais mélangée (db.store_hist)."""
     hid = f"{race['date']}|{(race['hippodrome'] or '').upper()}|{race['distance']}|{race['name']}"
-    hid = db.find_equivalent_hist(conn, race["date"], race["distance"], race["name"]) or hid
-    db.upsert(conn, "hist_races", {"hist_id": hid, "date": race["date"], "hippodrome": (race["hippodrome"] or "").upper(),
-              "name": race["name"], "discipline": race["discipline"], "distance": race["distance"],
-              "going": race["going"], "track_type": race["track_type"], "field_size": len(runners),
-              "prize": race["prize"]}, replace=False)
-    for r in runners:
-        db.upsert(conn, "hist_results", {"hist_id": hid, "horse_key": r["horse_key"], "place": r["finish_pos"],
-                  "code": r.get("finish_code") or "OK", "weight": r.get("weight"),
-                  "rk": (r["rk_ms"] / 1000.0) if r.get("rk_ms") else None, "margin": None,
-                  "name": r.get("name")}, replace=False)
+    db.store_hist(conn, {"hist_id": hid, "date": race["date"], "hippodrome": (race["hippodrome"] or "").upper(),
+                         "name": race["name"], "discipline": race["discipline"], "distance": race["distance"],
+                         "going": race["going"], "track_type": race["track_type"], "field_size": len(runners),
+                         "prize": race["prize"]},
+                  [{"horse_key": r["horse_key"], "place": r["finish_pos"], "code": r.get("finish_code") or "OK",
+                    "weight": r.get("weight"), "rk": (r["rk_ms"] / 1000.0) if r.get("rk_ms") else None, "margin": None,
+                    "name": r.get("name")} for r in runners])
 
 
 def recalibrate_temperature(conn, disc, last=400):
@@ -153,7 +165,7 @@ def recalibrate_temperature(conn, disc, last=400):
     data = []
     for r in ids:
         preds = db.rows(conn, "SELECT p.num, z_json, finish_pos FROM predictions p JOIN runners USING(race_id,num) "
-                              "WHERE p.race_id=?", (r["race_id"],))
+                              "WHERE p.race_id=? AND runners.status='PARTANT'", (r["race_id"],))
         if any(p["finish_pos"] == 1 for p in preds):
             data.append((np.array([[json.loads(p["z_json"]).get(f, 0.0) for f in names] for p in preds]),
                          np.array([1 if p["finish_pos"] == 1 else 0 for p in preds])))
@@ -180,7 +192,7 @@ def guard_weights(conn, disc, last=200):
     on, base = [], []
     for rid in rids:
         ps = db.rows(conn, "SELECT p.heur_score, p.z_json, r.finish_pos FROM predictions p JOIN runners r USING(race_id,num) "
-                           "WHERE p.race_id=?", (rid,))
+                           "WHERE p.race_id=? AND r.status='PARTANT'", (rid,))
         if len(ps) < 3 or not any(p["finish_pos"] == 1 for p in ps):
             continue
         y = np.array([p["finish_pos"] == 1 for p in ps])

@@ -15,7 +15,7 @@ def target_day():
 
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="turf")
-    ap.add_argument("cmd", choices=["collect", "predict", "results", "train", "export", "daily", "nightly", "evening", "morning", "odds", "zebackfill", "ztlines", "diag", "backtest", "reshoe", "backfill", "replay", "repair", "fixhist", "demo"])
+    ap.add_argument("cmd", choices=["collect", "predict", "results", "train", "export", "daily", "nightly", "evening", "morning", "odds", "zebackfill", "ztlines", "diag", "backtest", "reshoe", "backfill", "replay", "repair", "fixhist", "rehist", "demo"])
     ap.add_argument("--date", default=None)
     ap.add_argument("--days", type=int, default=30)
     ap.add_argument("--no-history", action="store_true")
@@ -56,12 +56,17 @@ def main(argv=None):
         export.publish_day(conn, day); export.export_stats(conn)
     elif a.cmd == "fixhist":                     # nettoyage léger de l'historique (dates décalées, doublons), sans toucher à l'apprentissage
         from . import maintenance
-        print(maintenance.fix_hist_dates(conn)); print(maintenance.merge_duplicate_hist(conn))
+        print(maintenance.repair_hist(conn))
+        pub = a.date or target_day()
+        print({"date": pub, "races_exported": export.publish_day(conn, pub, predict=False)}); export.export_stats(conn)
+    elif a.cmd == "rehist":                      # une fois : courses d'historique mélangées séparées / mises en quarantaine, bilans sans non-partants
+        from . import maintenance
+        print(maintenance.repair_hist(conn)); print(maintenance.recompute_metrics(conn))
         pub = a.date or target_day()
         print({"date": pub, "races_exported": export.publish_day(conn, pub, predict=False)}); export.export_stats(conn)
     elif a.cmd == "repair":                      # répare les dates d'historique, remet l'apprentissage à zéro, rejoue proprement
         from . import maintenance, replay
-        print(maintenance.fix_hist_dates(conn)); print(maintenance.merge_duplicate_hist(conn)); maintenance.reset_learning(conn)
+        print(maintenance.repair_hist(conn)); maintenance.reset_learning(conn)
         print(replay.replay(conn))
         for d in config.DISCIPLINES:
             print(training.train(conn, d))
@@ -167,7 +172,7 @@ def main(argv=None):
     elif a.cmd == "backtest":                    # banc d'essai hors échantillon (lecture seule) : rien n'est modifié ni publié
         from . import backtest
         print(json.dumps(backtest.report(conn, window_days=a.days, stability=a.limit or 0), ensure_ascii=False, indent=1))
-    elif a.cmd == "odds":                        # journée : rafraîchit uniquement les cotes PMU et republie (aucun recalcul stocké)
+    elif a.cmd == "odds":                        # journée : rafraîchit les cotes PMU et republie (pronostic gardé = dernier affiché avant le départ)
         day = target_day()
         try:
             print(pmu().collect_day(conn, day, history=False))

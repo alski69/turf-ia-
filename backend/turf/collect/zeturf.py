@@ -145,12 +145,11 @@ def to_history(conn, meta, runners):
     """Verse une course ZEturf terminée dans l'historique (même format que les courses PMU réglées) : classés = arrivée officielle,
     les autres partants sont « non classés » (donc derrière les classés ; deux non-classés ne sont jamais départagés)."""
     hid = f"{meta['date']}|{(meta['hippodrome'] or '').upper()}|{meta['distance']}|{meta['name']}"
-    db.upsert(conn, "hist_races", {"hist_id": hid, "date": meta["date"], "hippodrome": (meta["hippodrome"] or "").upper(),
-              "name": meta["name"], "discipline": meta["discipline"], "distance": meta["distance"], "going": meta["going"],
-              "track_type": None, "field_size": len(runners), "prize": meta["prize"]}, replace=False)
-    for r in runners:
-        db.upsert(conn, "hist_results", {"hist_id": hid, "horse_key": r["horse_key"], "place": r.get("finish_pos"), "code": "OK",
-                  "weight": r.get("weight"), "rk": None, "margin": None, "name": r["name"]}, replace=False)
+    db.store_hist(conn, {"hist_id": hid, "date": meta["date"], "hippodrome": (meta["hippodrome"] or "").upper(),
+                         "name": meta["name"], "discipline": meta["discipline"], "distance": meta["distance"], "going": meta["going"],
+                         "track_type": None, "field_size": len(runners), "prize": meta["prize"]},
+                  [{"horse_key": r["horse_key"], "place": r.get("finish_pos"), "code": "OK", "weight": r.get("weight"),
+                    "rk": None, "margin": None, "name": r["name"]} for r in runners])
 
 
 def backfill(conn, days=21):

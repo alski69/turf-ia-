@@ -47,7 +47,7 @@ def _load_network(conn, keys, disc, before):
     ph = ",".join("?" * len(keys))
     ids = [r[0] for r in conn.execute(
         f"""SELECT DISTINCT r.hist_id FROM hist_results r JOIN hist_races h USING(hist_id)
-            WHERE r.horse_key IN ({ph}) AND h.date<? AND h.date>=? AND h.discipline=?""",
+            WHERE r.horse_key IN ({ph}) AND h.date<? AND h.date>=? AND h.discipline=? AND COALESCE(h.mixed,0)=0""",
         [*keys, before, since, disc])]
     races, results = {}, defaultdict(list)
     for i in range(0, len(ids), 400):

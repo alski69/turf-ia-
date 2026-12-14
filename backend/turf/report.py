@@ -14,7 +14,7 @@ def leak_check(conn, disc, last=600):
     """Détecteur de fuite : classe les chevaux avec UNE variable à la fois. Une variable honnête trouve rarement le gagnant plus
     de 2,5 fois mieux que le hasard ; au-delà, le futur s'est probablement glissé dans les données."""
     rows = db.rows(conn, """SELECT p.race_id, p.z_json, ru.finish_pos FROM predictions p JOIN runners ru USING(race_id, num)
-        WHERE p.race_id IN (SELECT race_id FROM race_metrics WHERE discipline=? ORDER BY date DESC LIMIT ?)""", (disc, last))
+        WHERE ru.status='PARTANT' AND p.race_id IN (SELECT race_id FROM race_metrics WHERE discipline=? ORDER BY date DESC LIMIT ?)""", (disc, last))
     races = {}
     for r in rows:
         races.setdefault(r["race_id"], []).append((json.loads(r["z_json"]), r["finish_pos"]))

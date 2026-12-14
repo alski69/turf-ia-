@@ -10,7 +10,7 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: "evening (pronostics de demain) | morning | odds (rafraîchit les cotes) | zebackfill (historique des réunions hors PMU) | ztlines (historique complet Zone-Turf pour les lignes) | fixhist (nettoie l'historique) | reshoe (relit la ferrure exacte, plaqué compris) | repair (répare + réapprend) | replay (rattrapage d'apprentissage) | daily | nightly | backfill"
+        description: "evening (pronostics de demain) | morning | odds (rafraîchit les cotes) | zebackfill (historique des réunions hors PMU) | ztlines (historique complet Zone-Turf pour les lignes) | fixhist (nettoie l'historique) | rehist (sépare les courses mélangées, bilans sans non-partants) | reshoe (relit la ferrure exacte, plaqué compris) | repair (répare + réapprend) | replay (rattrapage d'apprentissage) | daily | nightly | backfill"
         default: "evening"
 permissions: {contents: write, pages: write, id-token: write}
 concurrency: {group: turf, cancel-in-progress: false}
@@ -53,7 +53,7 @@ jobs:
           MODE="${{ needs.gate.outputs.mode }}"
           python -m turf.cli "$MODE" $( [ "$MODE" = backfill ] && echo "--days 45" ) $( [ "$MODE" = zebackfill ] && echo "--days 21" ) $( [ "$MODE" = ztlines ] && echo "--minutes 100" )
       - name: Sauvegarder la base (1 seul commit orphelin = pas de croissance de l'historique git)
-        # le mode odds sauvegarde aussi, mais seulement pour conserver les photos de cotes T-30 (table odds_snapshot, mesure uniquement)
+        # le mode odds sauvegarde aussi : photos de cotes T-30 et dernier pronostic affiché avant le départ (Mémoire)
         run: |
           python - <<'PY'
           import sqlite3; c=sqlite3.connect("data/turf.sqlite"); c.execute("PRAGMA wal_checkpoint(TRUNCATE)"); c.close()

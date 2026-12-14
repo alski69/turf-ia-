@@ -222,16 +222,114 @@ def test_pmu_dates_use_paris_time():
     assert pmu._date_iso(None) is None
 
 
-def test_fix_hist_dates_merges_without_duplicates(conn):
+def test_repair_redates_our_race_and_separates_mixed_races(conn):
+    """Réparation : notre course réglée datée la veille (bug UTC) est recalée ; une course « mélangée » (deux courses sous le même
+    libellé générique) est mise en quarantaine, et chaque cheval rejoint sa vraie course quand on la connaît."""
     from turf import maintenance
     conn.execute("INSERT INTO races(race_id,date,hippodrome,name,discipline,distance,status) VALUES('r','2026-10-21','VINCENNES','PRIX X','ATTELE',2700,'SETTLED')")
-    # la même course, datée la veille (bug UTC) ; un doublon correct existe aussi pour le cheval B
+    for i, k in enumerate("ABCD"):
+        conn.execute("INSERT INTO runners(race_id,num,horse_key,name,status,finish_pos) VALUES('r',?,?,?,'PARTANT',?)", (i + 1, k, k, i + 1))
     _hist(conn, "2026-10-20|VINCENNES|2700|PRIX X", "2026-10-20", "ATTELE", 2700, [("A", 1, None, 73.0, None), ("B", 2, None, 74.0, None)])
-    conn.execute("UPDATE hist_races SET hippodrome='VINCENNES', name='PRIX X'")
-    out = maintenance.fix_hist_dates(conn)
-    assert out["redated"] == 1
-    assert conn.execute("SELECT date FROM hist_races").fetchone()[0] == "2026-10-21"
-    assert conn.execute("SELECT COUNT(*) FROM hist_results WHERE hist_id='2026-10-21|VINCENNES|2700|PRIX X'").fetchone()[0] == 2
+    # « GRANDE PISTE » : deux courses du même jour rangées ensemble (deux gagnants, deux 2es)
+    _hist(conn, "2026-10-21|VINCENNES|2850|GRANDE PISTE", "2026-10-21", "ATTELE", 2850,
+          [("E", 1, None, 72.0, None), ("F", 2, None, 72.5, None), ("G", 1, None, 73.0, None), ("H", 2, None, 73.2, None)])
+    _hist(conn, "2026-10-21|VINCENNES|2850|PRIX Y", "2026-10-21", "ATTELE", 2850, [("G", 1, None, None, None), ("H", 2, None, None, None), ("I", 3, None, 73.9, None)])
+    out = maintenance.repair_hist(conn)
+    assert out["melangees"] == 1
+    ids = {r[0]: r[1] for r in conn.execute("SELECT hist_id, date FROM hist_races")}
+    assert ids.get("2026-10-20|VINCENNES|2700|PRIX X") == "2026-10-21"          # même course, recalée au bon jour (pas de doublon)
+    assert sum(1 for h in ids if "|2700|" in h) == 1
+    assert conn.execute("SELECT COUNT(*) FROM hist_results WHERE hist_id='2026-10-20|VINCENNES|2700|PRIX X'").fetchone()[0] == 4
+    # G et H ont rejoint leur vraie course (rk repris), E et F restent en quarantaine : jamais de lignes
+    assert conn.execute("SELECT rk FROM hist_results WHERE hist_id='2026-10-21|VINCENNES|2850|PRIX Y' AND horse_key='G'").fetchone()[0] == 73.0
+    assert {r[0] for r in conn.execute("SELECT horse_key FROM hist_results WHERE hist_id='2026-10-21|VINCENNES|2850|GRANDE PISTE'")} == {"E", "F"}
+    race = {"race_id": "t", "date": "2026-11-01", "discipline": "ATTELE", "distance": 2850}
+    rn = [{"num": 1, "horse_key": "E", "name": "E"}, {"num": 2, "horse_key": "F", "name": "F"}]
+    assert lines.compute_lines(conn, race, rn)["pairs"] == []
+
+
+def test_store_hist_never_mixes_two_races_with_the_same_label(conn):
+    """Deux courses différentes du même jour, même hippodrome, même distance et même libellé (« HANDICAP ») : jamais mélangées."""
+    hr = {"hist_id": "2026-11-02|HK-SHA TIN|1200|HANDICAP", "date": "2026-11-02", "hippodrome": "HK-SHA TIN", "name": "HANDICAP",
+          "discipline": "PLAT", "distance": 1200, "going": None, "track_type": None, "field_size": 12, "prize": None}
+    row = lambda k, p: {"horse_key": k, "name": k, "place": p, "code": "OK", "weight": None, "rk": None, "margin": None}
+    h1, a1 = db.store_hist(conn, hr, [row("A", 1), row("B", 2), row("C", 3)])
+    h2, a2 = db.store_hist(conn, hr, [row("D", 1), row("E", 2), row("F", 3)])
+    assert h1 == hr["hist_id"] and h2 == hr["hist_id"] + "#2" and a1 == a2 == 3
+    # la même course relue ailleurs (autre libellé, datée la veille) : complétée, pas recréée
+    h3, a3 = db.store_hist(conn, {**hr, "hist_id": "2026-11-01|SHA TIN|1200|PRIX X", "date": "2026-11-01"}, [row("A", 1), row("B", 2), row("C", 3), row("G", 4)])
+    assert h3 == h1 and a3 == 1 and conn.execute("SELECT COUNT(*) FROM hist_races").fetchone()[0] == 2
+
+
+def test_zoneturf_presentation_gives_the_real_prize_name():
+    """Le type de course (« Grande piste », « Handicap divisé ») n'est plus pris pour le nom ; un hippodrome « Mont… » n'est pas du monté."""
+    from turf.collect import zoneturf
+    sp = lambda t: [p.strip() for p in t.split(" - ")]
+    assert zoneturf.parse_presentation(sp("06/12/2026 - Vincennes - 2850 m - Grande piste - 17 000€ - Finale du Grand National des Amateurs - Attelé - Corde à gauche - 16 partants")) \
+        == ("ATTELE", "Finale du Grand National des Amateurs", 17000)
+    assert zoneturf.parse_presentation(sp("02/12/2026 - Deauville - 1900 m - Handicap Divisé - 21 100€ - Prix de la Halle Au Beurre - Plat - Corde à droite - PSF - 13 partants")) \
+        == ("PLAT", "Prix de la Halle Au Beurre", 21100)
+    assert zoneturf.parse_presentation(sp("05/01/2025 - Cagnes Sur Mer - 4600 m - 154 000€ - Grand Prix de la Ville de Nice - Bernard Secly - Steeple Chase - Corde à gauche - 9 partants")) \
+        == ("OBSTACLE", "Grand Prix de la Ville de Nice - Bernard Secly", 154000)
+    assert zoneturf.parse_presentation(sp("20/09/2026 - Le Mont Saint Michel - 2675 m - 6 000€ - Prix de Pontorson - Attelé - Corde à droite - 15 partants"))[0] == "ATTELE"
+    assert zoneturf.parse_presentation(sp("20/09/2026 - Montauban - 2700 m - 7 000€ - Prix du Tarn - Monté - Corde à gauche - 12 partants"))[0] == "MONTE"
+
+
+def test_zoneturf_unplaced_zero_is_not_a_place():
+    """Rang « 0 » (non classé) : sans place ni écart ; les écarts partent du vainqueur (avant : le non-classé prenait 0 L)."""
+    from turf.collect import zoneturf
+    html = """<div class="course"><div class="title"><strong>Pau 01/12/2026</strong> - 2400 m</div>
+      <p class="visible-smallDevice">01/12/2026 - Pau - 2400 m - 20 000€ - Prix Z - Plat - Corde à droite - 4 partants</p>
+      <table><tr><th>Rang</th><th>Cheval</th><th>Poids</th><th>Ecart</th></tr>
+      <tr><td>1</td><td><a>Alpha</a></td><td>58</td><td></td></tr><tr><td>2</td><td><a>Beta</a></td><td>57</td><td>1 L</td></tr>
+      <tr><td>0</td><td><a>Gamma</a></td><td>56</td><td></td></tr><tr><td>A</td><td><a>Delta</a></td><td>55</td><td></td></tr></table></div>"""
+    (hr, rows), = zoneturf.parse_horse(html)
+    k = {r["horse_key"]: r for r in rows}
+    assert hr["name"] == "PRIX Z" and k["ALPHA"]["margin"] == 0 and k["BETA"]["margin"] == 1.0
+    assert k["GAMMA"]["place"] is None and k["GAMMA"]["code"] == "OK" and k["GAMMA"]["margin"] is None
+    assert k["DELTA"]["code"] == "ARRET"
+
+
+def test_kept_prediction_is_the_last_shown_before_start_without_non_runners(conn, tmp_path):
+    """Mémoire/bilan/apprentissage : la DERNIÈRE version publiée avant le départ (relevé de cotes compris), sans les non-partants ;
+    rien n'est réécrit après le départ."""
+    import datetime as _dt
+    from turf import maintenance
+    synthetic.simulate(conn, "PLAT", days=3, races_per_day=1, predict_from=999, start="2026-11-01")
+    rid, date = conn.execute("SELECT race_id, date FROM races ORDER BY date DESC LIMIT 1").fetchone()
+    soon = int((_dt.datetime.now(_dt.timezone.utc).timestamp() + 3600) * 1000)
+    conn.execute("UPDATE races SET status='SCHEDULED', start_ts=?, odds_at='2026-11-03T10:44:00+00:00' WHERE race_id=?", (soon, rid))
+    fin = dict(conn.execute("SELECT num, finish_pos FROM runners WHERE race_id=?", (rid,)).fetchall())
+    conn.execute("UPDATE runners SET finish_pos=NULL WHERE race_id=?", (rid,))
+    conn.execute("DELETE FROM predictions WHERE race_id=?", (rid,))
+    export.export_day(conn, date, out=tmp_path, predict=False)              # relevé de cotes avant le départ : gardé
+    top = conn.execute("SELECT num FROM predictions WHERE race_id=? AND rank=1", (rid,)).fetchone()[0]
+    assert json.loads((tmp_path / "races" / f"{rid}.json").read_text())["odds_at"] == "2026-11-03T10:44:00+00:00"
+    conn.execute("UPDATE runners SET status='NON_PARTANT' WHERE race_id=? AND num=?", (rid, top))
+    export.export_day(conn, date, out=tmp_path, predict=False)
+    nums = {r[0] for r in conn.execute("SELECT num FROM predictions WHERE race_id=?", (rid,))}
+    assert top not in nums and conn.execute("SELECT MIN(rank) FROM predictions WHERE race_id=?", (rid,)).fetchone()[0] == 1
+    # un non-partant resté dans un pronostic plus ancien n'est jamais compté (ni n°1, ni perdant)
+    preds = [{"num": 98, "rank": 1, "p_win": .5, "role": None}, {"num": 99, "rank": 2, "p_win": .2, "role": None}]
+    assert feedback.partant_preds(preds, {99: {}}) == {99: {"num": 99, "rank": 1, "p_win": .2, "role": None}}
+    for num, pos in fin.items():
+        conn.execute("UPDATE runners SET finish_pos=? WHERE race_id=? AND num=?", (pos if num != top else None, rid, num))
+    if not conn.execute("SELECT 1 FROM runners WHERE race_id=? AND finish_pos=1 AND status='PARTANT'", (rid,)).fetchone():
+        conn.execute("UPDATE runners SET finish_pos=finish_pos-1 WHERE race_id=? AND finish_pos IS NOT NULL", (rid,))
+    feedback.settle_race(conn, rid)
+    m = conn.execute("SELECT winner_rank FROM race_metrics WHERE race_id=?", (rid,)).fetchone()
+    pr = {r[0]: r[1] for r in conn.execute("SELECT num, rank FROM predictions WHERE race_id=?", (rid,))}
+    win = conn.execute("SELECT num FROM runners WHERE race_id=? AND finish_pos=1", (rid,)).fetchone()[0]
+    assert m[0] == sorted(pr, key=pr.get).index(win) + 1
+    assert maintenance.recompute_metrics(conn)["bilans_recalcules"] >= 1
+    export.export_memory(conn, tmp_path)
+    mem = json.loads((tmp_path / "memory" / f"{date}.json").read_text())["races"][0]
+    assert top not in [p["num"] for p in mem["picks"]] and [p["rank"] for p in mem["picks"]] == [1, 2, 3]
+    # après le départ : plus aucune réécriture
+    before = conn.execute("SELECT MAX(created_at) FROM predictions WHERE race_id=?", (rid,)).fetchone()[0]
+    conn.execute("UPDATE races SET status='SCHEDULED', start_ts=? WHERE race_id=?", (soon - 2 * 3600 * 1000, rid))
+    export.export_day(conn, date, out=tmp_path, predict=True)
+    assert conn.execute("SELECT MAX(created_at) FROM predictions WHERE race_id=?", (rid,)).fetchone()[0] == before
 
 
 def test_leak_detector_flags_a_leaky_feature(conn):
@@ -334,7 +432,8 @@ def test_duplicate_hist_races_merge_and_never_recreate(conn):
     rows = conn.execute("SELECT hist_id, date FROM hist_races").fetchall()
     assert [tuple(r) for r in rows] == [("2026-11-11|MONS (GHLIN)|2300|PRIX T", "2026-11-11")]       # la plus récente est conservée
     assert conn.execute("SELECT COUNT(*) FROM hist_results WHERE rk IS NOT NULL").fetchone()[0] == 4  # rk repris de l'autre copie
-    assert db.find_equivalent_hist(conn, "2026-11-11", 2300, "PRIX T") == "2026-11-11|MONS (GHLIN)|2300|PRIX T"
+    assert db.find_equivalent_hist(conn, "2026-11-11", 2300, ks) == "2026-11-11|MONS (GHLIN)|2300|PRIX T"
+    assert db.find_equivalent_hist(conn, "2026-11-11", 2300, ["X", "Y", "Z"]) is None        # même libellé, autres chevaux : autre course
 
 
 def test_export_dedupes_display_lines():

@@ -65,7 +65,7 @@ def simulate(conn, disc="PLAT", days=60, races_per_day=8, field=10, seed=1, star
             order = sorted(perfs, key=lambda i: -perfs[i][4])
             best = perfs[order[0]][4]
             hid = f"{date}|{hippo}|{dist}|{name}"
-            conn.execute("INSERT OR IGNORE INTO hist_races VALUES(?,?,?,?,?,?,?,?,?,?)",
+            conn.execute("INSERT OR IGNORE INTO hist_races(hist_id,date,hippodrome,name,discipline,distance,going,track_type,field_size,prize) VALUES(?,?,?,?,?,?,?,?,?,?)",
                          (hid, date, hippo, name, disc, dist, "BON", "HERBE", field, 0))
             for pos, i in enumerate(order, 1):
                 h, jk, tr, w, perf, extra, _ = perfs[i]

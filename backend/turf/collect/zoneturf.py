@@ -8,7 +8,7 @@ Respect du site : pages publiques /programmes/… et /cheval/… uniquement (jam
 robots.txt), une page toutes les ~10,5 s (Crawl-delay: 10), identifiés, budget de temps par exécution, chaque cheval relu au plus
 tous les 3 jours. Lecture seule : ces données ne servent qu'aux lignes ; les pronostics déjà publiés ne sont pas recalculés."""
 from __future__ import annotations
-import datetime as dt, logging, re, time
+import datetime as dt, logging, re, time, unicodedata
 from zoneinfo import ZoneInfo
 import requests
 from bs4 import BeautifulSoup
@@ -32,6 +32,39 @@ def _disc(txt):
         if re.search(rf"\b{k}", t):
             return v
     return None
+
+
+_DISC_LABELS = {"attele": "ATTELE", "monte": "MONTE", "plat": "PLAT", "haies": "OBSTACLE", "steeple": "OBSTACLE",
+                "steeple chase": "OBSTACLE", "steeple-chase": "OBSTACLE", "cross": "OBSTACLE", "cross country": "OBSTACLE",
+                "cross-country": "OBSTACLE"}
+
+
+def _disc_label(seg):
+    """Discipline si le segment EST un libellé de discipline (« Attelé », « Steeple Chase »...), jamais d'après un nom d'hippodrome
+    ou de prix : « Le Mont Saint Michel », « Mont De Marsan », « Montauban » ne sont pas du trot monté."""
+    t = unicodedata.normalize("NFKD", seg or "").encode("ascii", "ignore").decode().lower()
+    return _DISC_LABELS.get(re.sub(r"\s+", " ", t).strip())
+
+
+def parse_presentation(parts):
+    """-> (discipline, nom du prix, allocation en €). Présentation Zone-Turf : date - hippodrome - distance - [type de course : « Grande piste »,
+    « Handicap divisé »...] - allocation € - NOM DU PRIX (peut contenir « - ») - discipline - corde - ... - N partants.
+    Le nom est ce qui se trouve ENTRE l'allocation et la discipline (avant : le type de course était pris pour le nom, et toutes les
+    courses du même jour, même hippodrome et même distance finissaient rangées ensemble)."""
+    i_disc = next((k for k, p in enumerate(parts) if k >= 2 and _disc_label(p)), None)
+    disc = _disc_label(parts[i_disc]) if i_disc is not None else None
+    if disc is None:                                   # libellé inattendu : ancienne détection, hors date / hippodrome
+        i_disc = next((k for k, p in enumerate(parts) if k >= 3 and _disc(p)), None)
+        disc = _disc(parts[i_disc]) if i_disc is not None else None
+    i_eur = next((k for k, p in enumerate(parts) if re.search(r"\d\s*€", p) and (i_disc is None or k < i_disc)), None)
+    name = None
+    if i_eur is not None and i_disc is not None and i_disc > i_eur + 1:
+        name = " - ".join(parts[i_eur + 1:i_disc])
+    elif i_disc:                                       # pas d'allocation : le segment juste avant la discipline
+        name = parts[i_disc - 1]
+    name = re.sub(r"\s+", " ", name).strip() if name else None
+    prize = int(re.sub(r"\D", "", parts[i_eur]) or 0) or None if i_eur is not None else None
+    return disc, (name or None), prize
 
 
 def _ensure(conn):
@@ -79,13 +112,9 @@ def parse_horse(html, before=None):
         if before and date_iso >= before:
             continue
         hippo = re.sub(r"\s*\d{2}/\d{2}/\d{4}.*", "", title.get_text()).strip().upper()
-        txt = pres.get_text(" ", strip=True).replace(" ", " ")
+        txt = pres.get_text(" ", strip=True).replace("\xa0", " ")
         parts = [p.strip() for p in txt.split(" - ")]
-        disc = next((d for d in (_disc(p) for p in parts) if d), None)
-        name = next((p for p in parts if re.match(r"(?i)(prix|grand|critérium|criterium|course|trophée|trophee|coupe|handicap)", p)), None)
-        if not name:                                   # repli : le segment juste avant la discipline
-            i = next((k for k, p in enumerate(parts) if _disc(p)), None)
-            name = parts[i - 1] if i else None
+        disc, name, prize = parse_presentation(parts)
         head = blk.select_one("div.title")
         distance = _dist(head.get_text(" ", strip=True)) if head else None
         nb = re.search(r"(\d+)\s+partants", txt)
@@ -105,12 +134,16 @@ def parse_horse(html, before=None):
             w_txt = tds[i_w].get_text(strip=True).replace(",", ".") if i_w is not None and i_w < len(tds) else ""
             gap_txt = tds[i_gap].get_text(strip=True) if i_gap is not None and i_gap < len(tds) else ""
             rank = tds[0].get_text(strip=True)
-            if rank.isdigit():
+            if rank.isdigit() and int(rank) > 0:
                 place, code, margin = int(rank), "OK", None          # marge calculée après lecture du tableau complet
+            elif rank == "0":
+                # « 0 » = a fini au-delà des places classées (non classé). Avant : rangé « place 0 », donc trié AVANT le vainqueur
+                # dans le calcul des écarts (marge 0 = comme le gagnant) et tous les classés décalés.
+                place, code, margin = None, "OK", None
             else:
                 place, margin = None, None
                 u = rank.upper()
-                code = "TOMBE" if u.startswith("T") else "ARRET" if u.startswith("ARR") else "DQ"
+                code = "TOMBE" if u.startswith("T") else "ARRET" if (u == "A" or u.startswith("ARR")) else "DQ"
             try:
                 weight = float(w_txt) if w_txt else None
             except ValueError:
@@ -127,31 +160,14 @@ def parse_horse(html, before=None):
         hid = f"{date_iso}|{hippo}|{distance}|{name.upper()}"
         out.append(({"hist_id": hid, "date": date_iso, "hippodrome": hippo, "name": name.upper(), "discipline": disc,
                      "distance": distance, "going": None, "track_type": None,
-                     "field_size": int(nb.group(1)) if nb else len(rows), "prize": None}, rows))
+                     "field_size": int(nb.group(1)) if nb else len(rows), "prize": prize}, rows))
     return out
 
 
 def store(conn, hr, rows):
-    """Insère la course ; si elle existe déjà (PMU, éventuellement datée de la veille), on COMPLÈTE ses partants manquants."""
-    hid = hr["hist_id"]
-    d = dt.date.fromisoformat(hr["date"])
-    eq = db.find_equivalent_hist(conn, hr["date"], hr["distance"], hr["name"]) \
-        or db.find_equivalent_hist(conn, (d - dt.timedelta(days=1)).isoformat(), hr["distance"], hr["name"])
-    if eq:
-        hid = eq
-    else:
-        if not hr["discipline"]:
-            return 0
-        db.upsert(conn, "hist_races", hr, replace=False)
-    n = 0
-    for x in rows:
-        cur = conn.execute("INSERT OR IGNORE INTO hist_results(hist_id,horse_key,place,code,weight,rk,margin,name) VALUES(?,?,?,?,?,?,?,?)",
-                           (hid, x["horse_key"], x["place"], x["code"], x["weight"], x["rk"], x["margin"], x["name"]))
-        n += cur.rowcount
-        conn.execute("UPDATE hist_results SET name=COALESCE(name,?), place=COALESCE(place,?), rk=COALESCE(rk,?), weight=COALESCE(weight,?), "
-                     "margin=COALESCE(margin,?) WHERE hist_id=? AND horse_key=?",   # complète aussi les écarts restés vides
-                     (x["name"], x["place"], x["rk"], x["weight"], x["margin"], hid, x["horse_key"]))
-    return n
+    """Insère la course ; si elle existe déjà (PMU, éventuellement datée de la veille : mêmes chevaux), on COMPLÈTE ses partants
+    manquants. Une autre course sous le même libellé n'est jamais complétée (voir db.store_hist)."""
+    return db.store_hist(conn, hr, rows, need_discipline=True)[1]
 
 
 def collect_lines(conn, date_iso, minutes=40):

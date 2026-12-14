@@ -79,3 +79,4 @@ main .card{overflow:hidden}
 
 .syn{margin-top:6px;padding:6px 9px;border-radius:8px;background:var(--line);font-size:13.5px;line-height:1.35}
 .syn.pos{border-left:3px solid #2e9d57}.syn.neg{border-left:3px solid #d0453b}
+.stale{color:#b35c00;font-weight:600}

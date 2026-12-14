@@ -26,16 +26,119 @@ def _migrate(conn):
         conn.execute("ALTER TABLE runners ADD COLUMN shoes_raw TEXT")   # ferrure brute (plaqué compris) ; vide = ancienne lecture
     if "p_pub" not in {r["name"] for r in conn.execute("PRAGMA table_info(predictions)")}:
         conn.execute("ALTER TABLE predictions ADD COLUMN p_pub REAL")     # probabilité publiée (mélange marché) ; p_win = modèle seul
+    if "mixed" not in {r["name"] for r in conn.execute("PRAGMA table_info(hist_races)")}:
+        conn.execute("ALTER TABLE hist_races ADD COLUMN mixed INTEGER")   # 1 = plusieurs courses rangées ensemble par erreur : jamais de lignes
+    if "odds_at" not in {r["name"] for r in conn.execute("PRAGMA table_info(races)")}:
+        conn.execute("ALTER TABLE races ADD COLUMN odds_at TEXT")         # heure (UTC) du dernier relevé des cotes de la course
     # noms connus via nos propres partants (les autres seront renseignés à la prochaine collecte)
     conn.execute("""UPDATE hist_results SET name=(SELECT r.name FROM runners r WHERE r.horse_key=hist_results.horse_key LIMIT 1)
                     WHERE name IS NULL""")
     conn.commit()
 
 
-def find_equivalent_hist(conn, date, distance, name):
-    """hist_id d'une course déjà connue sous un autre libellé d'hippodrome (« MONS » vs « MONS (GHLIN) »)."""
-    r = conn.execute("SELECT hist_id FROM hist_races WHERE date=? AND distance IS ? AND name IS ? LIMIT 1", (date, distance, name)).fetchone()
-    return r["hist_id"] if r else None
+def _same_race(common, n_new, n_old):
+    """Deux listes de chevaux décrivent-elles la même course ? Au moins 3 chevaux communs (ou tous, si l'une en compte moins)
+    et au moins 60 % de la plus petite. Un cheval ne court pas deux courses de même distance à un jour d'écart."""
+    m = min(n_new, n_old)
+    return m > 0 and common >= min(3, m) and common >= 0.6 * m
+
+
+def find_equivalent_hist(conn, date, distance, keys, days=1):
+    """hist_id de la MÊME course déjà connue (autre source, autre libellé d'hippodrome ou de prix, éventuellement datée de la veille) :
+    même distance, à `days` jour près, et surtout les MÊMES chevaux. Jamais d'après le seul libellé : plusieurs courses différentes
+    du même jour portent souvent le même nom générique (« HANDICAP », « GRANDE PISTE »...). Les courses mélangées sont ignorées."""
+    import datetime as _dt
+    keys = [k for k in dict.fromkeys(keys or []) if k]
+    if not keys or not date:
+        return None
+    d0 = _dt.date.fromisoformat(date)
+    lo, hi = (d0 - _dt.timedelta(days=days)).isoformat(), (d0 + _dt.timedelta(days=days)).isoformat()
+    best = None
+    for i in range(0, len(keys), 400):
+        ch = keys[i:i + 400]
+        ph = ",".join("?" * len(ch))
+        for c in conn.execute(f"""SELECT h.hist_id, h.date, COUNT(*) common,
+                    (SELECT COUNT(*) FROM hist_results x WHERE x.hist_id=h.hist_id) size
+                    FROM hist_results r JOIN hist_races h USING(hist_id)
+                    WHERE r.horse_key IN ({ph}) AND h.date BETWEEN ? AND ? AND h.distance IS ? AND COALESCE(h.mixed,0)=0
+                    GROUP BY h.hist_id""", [*ch, lo, hi, distance]):
+            if _same_race(c["common"], len(keys), c["size"]):
+                score = (c["date"] == date, c["common"], c["date"])
+                if best is None or score > best[0]:
+                    best = (score, c["hist_id"])
+    return best[1] if best else None
+
+
+def resolve_hist_id(conn, hid, date, distance, keys):
+    """-> (identifiant à utiliser, course déjà connue ?). La même course déjà connue (find_equivalent_hist) ; sinon `hid` s'il est
+    libre (ou encore vide) ; sinon `hid#2`, `hid#3`... : le libellé désigne déjà une AUTRE course, on ne les mélange jamais."""
+    eq = find_equivalent_hist(conn, date, distance, keys)
+    if eq:
+        return eq, True
+    cur, k = hid, 1
+    while True:
+        r = conn.execute("SELECT (SELECT COUNT(*) FROM hist_results x WHERE x.hist_id=h.hist_id) n FROM hist_races h WHERE h.hist_id=?",
+                         (cur,)).fetchone()
+        if r is None or r["n"] == 0:
+            return cur, False
+        k += 1
+        cur = f"{hid}#{k}"
+
+
+def store_hist(conn, hr, rows, need_discipline=False):
+    """Range une course d'historique (`hr` : colonnes de hist_races) et ses résultats (`rows` : horse_key, place, code, weight, rk,
+    margin, name) SANS JAMAIS mélanger deux courses : la même course déjà connue (mêmes chevaux) est COMPLÉTÉE (date la plus récente
+    = la bonne : l'ancienne lecture PMU en UTC datait certaines courses de la veille) ; sinon nouvel identifiant.
+    Retourne (hist_id, nombre de résultats ajoutés) ; (None, 0) si la course est inconnue et sans discipline (need_discipline)."""
+    keys = [x["horse_key"] for x in rows if x.get("horse_key")]
+    hid, known = resolve_hist_id(conn, hr["hist_id"], hr["date"], hr.get("distance"), keys)
+    if known:
+        conn.execute("UPDATE hist_races SET date=? WHERE hist_id=? AND date<?", (hr["date"], hid, hr["date"]))
+        conn.execute("UPDATE hist_races SET field_size=? WHERE hist_id=? AND COALESCE(field_size,0)<?",
+                     (hr.get("field_size"), hid, hr.get("field_size") or 0))
+        if hr.get("discipline") and hr["discipline"] != "MONTE":   # ancienne lecture Zone-Turf : « Mont… » (hippodrome) pris pour du monté
+            conn.execute("UPDATE hist_races SET discipline=? WHERE hist_id=? AND discipline='MONTE' AND hippodrome LIKE '%MONT%'",
+                         (hr["discipline"], hid))
+    else:
+        if need_discipline and not hr.get("discipline"):
+            return None, 0
+        # identifiant libre ou vidé (ex. ancienne course mélangée dont tous les chevaux ont retrouvé leur vraie course) : fiche neuve
+        conn.execute("DELETE FROM hist_races WHERE hist_id=? AND NOT EXISTS (SELECT 1 FROM hist_results WHERE hist_id=?)", (hid, hid))
+        upsert(conn, "hist_races", {**{k: v for k, v in hr.items() if k != "mixed"}, "hist_id": hid}, replace=False)
+    added = 0
+    for x in rows:
+        if not x.get("horse_key"):
+            continue
+        cur = conn.execute("""INSERT OR IGNORE INTO hist_results(hist_id,horse_key,place,code,weight,rk,margin,name)
+                              VALUES(?,?,?,?,?,?,?,?)""", (hid, x["horse_key"], x.get("place"), x.get("code") or "OK", x.get("weight"),
+                                                         x.get("rk"), x.get("margin"), x.get("name")))
+        added += cur.rowcount
+        if not cur.rowcount:                                   # déjà connu : on complète ce qui manquait (écarts, réductions, poids...)
+            conn.execute("""UPDATE hist_results SET name=COALESCE(name,?), place=COALESCE(place,?), rk=COALESCE(rk,?),
+                            weight=COALESCE(weight,?), margin=COALESCE(margin,?) WHERE hist_id=? AND horse_key=?""",
+                         (x.get("name"), x.get("place"), x.get("rk"), x.get("weight"), x.get("margin"), hid, x["horse_key"]))
+    drop_superseded_mixed(conn, keys, hr["date"], hr.get("distance"), keep=hid)
+    return hid, added
+
+
+def drop_superseded_mixed(conn, keys, date, distance, keep=None):
+    """Les résultats de ces chevaux rangés par erreur dans une course mélangée (même distance, à un jour près) sont remplacés par
+    leur vraie course, qu'on vient de ranger : on les retire de la course mélangée (pas de double compte)."""
+    import datetime as _dt
+    keys = [k for k in dict.fromkeys(keys or []) if k]
+    if not keys or not date:
+        return 0
+    d0 = _dt.date.fromisoformat(date)
+    lo, hi = (d0 - _dt.timedelta(days=1)).isoformat(), (d0 + _dt.timedelta(days=1)).isoformat()
+    n = 0
+    for i in range(0, len(keys), 400):
+        ch = keys[i:i + 400]
+        ph = ",".join("?" * len(ch))
+        n += conn.execute(f"""DELETE FROM hist_results WHERE horse_key IN ({ph}) AND hist_id IN
+                              (SELECT hist_id FROM hist_races WHERE mixed=1 AND distance IS ? AND date BETWEEN ? AND ?
+                               AND hist_id IS NOT ?)""",
+                          [*ch, distance, lo, hi, keep]).rowcount
+    return n
 
 
 def upsert(conn, table, row: dict, replace=True):

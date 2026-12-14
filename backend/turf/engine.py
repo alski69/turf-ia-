@@ -157,6 +157,8 @@ def analyse_race(conn, race_id, store=True, use_gbm=True, mask_odds=False):
                 "p_pub": d["p_pub"], "p_top3": d["p_top3"], "confidence": d["confidence"], "rank": d["rank"], "role": d["role"],
                 "heur_score": d["heur"], "gbm_p": d["gbm_p"], "z_json": json.dumps(d["z"]),
                 "reasons_json": json.dumps({"pros": d["pros"], "cons": d["cons"]}), "created_at": now})
+        keep = [d["num"] for d in out]                       # devenu non-partant depuis le dernier calcul : retiré du pronostic gardé
+        conn.execute(f"DELETE FROM predictions WHERE race_id=? AND num NOT IN ({','.join('?' * len(keep))})", [race_id, *keep])
         conn.commit()
     return {"race": race, "runners": out, "lines": lines["direct"][:40], "line_data": lines, "model": {"version": version, "gbm_alpha": alpha, "market_alpha": m_alpha,
             "temperature": T}}

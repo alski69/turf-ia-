@@ -106,9 +106,14 @@ def export_day(conn, date_iso, out=None, predict=True, main=True):
         n = conn.execute("SELECT COUNT(*) FROM runners WHERE race_id=? AND status='PARTANT'", (rid,)).fetchone()[0]
         if n < 3:
             continue
-        status = conn.execute("SELECT status FROM races WHERE race_id=?", (rid,)).fetchone()[0]
-        # on ne réécrit jamais un pronostic déjà réglé (il sert à l'auto-évaluation)
-        res = engine.analyse_race(conn, rid, store=predict and status != "SETTLED")
+        status, start_ts = conn.execute("SELECT status, start_ts FROM races WHERE race_id=?", (rid,)).fetchone()
+        # Le pronostic gardé (Mémoire, bilan, apprentissage) est la DERNIÈRE version affichée avant le départ : chaque publication
+        # antérieure au départ l'enregistre (relevés de cotes compris). Jamais après le départ, jamais une course réglée.
+        if start_ts:
+            store = status != "SETTLED" and _now_ms() < start_ts
+        else:
+            store = predict and status != "SETTLED"
+        res = engine.analyse_race(conn, rid, store=store)
         if res is None:
             continue
         race = res["race"]
@@ -173,6 +178,7 @@ def export_day(conn, date_iso, out=None, predict=True, main=True):
         lines_by_horse = {str(n): horse_lines(n, line_data, names) for n in names}      # détail ; absent de la vue liste
         meta["favorite"] = fav
         meta["odds_count"] = len(priced)
+        meta["odds_at"] = race.get("odds_at")                    # heure (UTC) du dernier relevé des cotes : « cotes de 11:44 »
         _write(out / "races" / f"{rid}.json", {**meta, "runners": res["runners"], "lines_by_horse": lines_by_horse,
                                                 "fav_lines": fav_lines, "opportunities": opp, "expert": exp, "outsiders": outs,
                                                 "lines": [],           # compat. anciennes versions de l'app (ne plus l'utiliser)
@@ -203,6 +209,10 @@ def publish_day(conn, date_iso, out=None, predict=True):
     except Exception as e:                                        # la veille est un bonus : jamais bloquant
         print({"prev_day_export": "échec", "error": str(e)})
     return n
+
+
+def _now_ms():
+    return dt.datetime.now(dt.timezone.utc).timestamp() * 1000
 
 
 def real_race_ids(conn):
@@ -265,11 +275,12 @@ def export_memory(conn, out=None, days=90):
                 continue
             rn = {x["num"]: x for x in db.rows(conn, "SELECT num, name, odds, finish_pos, status FROM runners WHERE race_id=?", (rid,))}
             pr = db.rows(conn, "SELECT num, rank, role, confidence, p_win, created_at FROM predictions WHERE race_id=? ORDER BY rank", (rid,))
+            pr = [p for p in pr if (rn.get(p["num"]) or {}).get("status") == "PARTANT"]   # un non-partant n'a jamais couru
             if not pr:
                 continue
-            picks = [{"num": p["num"], "name": (rn.get(p["num"]) or {}).get("name"), "rank": p["rank"], "role": p["role"],
+            picks = [{"num": p["num"], "name": (rn.get(p["num"]) or {}).get("name"), "rank": i + 1, "role": p["role"],
                       "confidence": round(p["confidence"] or 0, 1), "odds": (rn.get(p["num"]) or {}).get("odds"),
-                      "finish_pos": (rn.get(p["num"]) or {}).get("finish_pos")} for p in pr[:3]]
+                      "finish_pos": (rn.get(p["num"]) or {}).get("finish_pos")} for i, p in enumerate(pr[:3])]
             arr = sorted((x for x in rn.values() if x["finish_pos"] and x["status"] == "PARTANT"), key=lambda x: x["finish_pos"])[:5]
             win = arr[0]["num"] if arr else None
             # « réel » = pronostic produit AVANT le départ ; sinon simulation rétroactive (rattrapage d'apprentissage sur le passé)

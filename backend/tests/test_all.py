@@ -814,3 +814,13 @@ def test_snapshot_t30_keeps_closest_and_backtest_uses_it(conn):
     assert snapshot.take(conn, now)["snapshots"] == 1                       # photo à T-80
     assert snapshot.take(conn, now + dt.timedelta(minutes=50))["snapshots"] == 1   # T-30 : plus proche -> remplace
     assert snapshot.take(conn, now + dt.timedelta(minutes=70))["snapshots"] == 0   # T-10 : plus loin de T-30 que la photo gardée -> ignorée
+
+
+def test_chain_links_exclude_distant_also_rans():
+    from turf import lines
+    plat = [{"horse_key": "w", "place": 1, "margin": 0.0}, {"horse_key": "c", "place": 7, "margin": 1.5},
+            {"horse_key": "t5", "place": 5, "margin": 6.0}, {"horse_key": "far", "place": 8, "margin": 9.0}]
+    assert lines._contenders(plat, False) == {"w", "c", "t5"}          # Top 5, ou à <= 2 L ; le lointain est écarté
+    trot = [{"horse_key": "w", "place": 1, "rk": 70.0}, {"horse_key": "c", "place": 8, "rk": 70.3},
+            {"horse_key": "far", "place": 9, "rk": 72.0}]
+    assert lines._contenders(trot, True) == {"w", "c"}                  # 0,3 s/km du vainqueur : gardé

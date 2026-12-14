@@ -25,6 +25,10 @@ YIELD_S_PER_KM_PER_100M = 0.12   # perte de vitesse (s/km) par 100 m de distance
 HALF_LIFE_DAYS = 150.0
 RIDGE = 0.6
 LOOKBACK_DAYS = 540
+# Maillons des lignes indirectes : seuls les chevaux qui comptent vraiment dans la course servent de pont (A > B > X)
+LINK_TOP_N = 5            # classé dans les 5 premiers...
+LINK_MAX_MARGIN_L = 2.0   # ... ou, au plat/obstacle, à 2 longueurs au plus du vainqueur
+LINK_MAX_RK_GAP = 0.4     # ... ou, au trot, à 0,4 s/km (réduction kilométrique) au plus du vainqueur
 
 
 def kg_per_length(distance: float | None) -> float:
@@ -221,6 +225,24 @@ def _ahead(a, b, trot):
     return ka < kb
 
 
+def _contenders(ok, trot):
+    """Chevaux « dans le coup » d'une course passée : Top 5, ou très proches du vainqueur (écart en longueurs au plat/obstacle,
+    en s/km de réduction kilométrique au trot). Les accessits lointains ne servent pas de maillon."""
+    out = set()
+    if trot:
+        rks = [r["rk"] for r in ok if r.get("rk")]
+        best = min(rks) if rks else None
+    for r in ok:
+        pl = r.get("place")
+        if pl and pl <= LINK_TOP_N:
+            out.add(r["horse_key"])
+        elif trot and best is not None and r.get("rk") and r["rk"] - best <= LINK_MAX_RK_GAP:
+            out.add(r["horse_key"])
+        elif not trot and r.get("margin") is not None and r["margin"] <= LINK_MAX_MARGIN_L:
+            out.add(r["horse_key"])
+    return out
+
+
 def _chains(results, races, today, runners, direct_pairs, trot, per_horse=6):
     """Lignes indirectes A > B > X : A a battu B (course 1), B a battu X (course 2), A et X étant des partants du jour.
     B peut être un cheval qui ne court pas aujourd'hui. Les paires ayant une confrontation directe sont écartées."""
@@ -232,32 +254,39 @@ def _chains(results, races, today, runners, direct_pairs, trot, per_horse=6):
         for r in ok:
             if r.get("name"):
                 names.setdefault(r["horse_key"], r["name"])
+        close = _contenders(ok, trot)                       # clés des chevaux « dans le coup » dans cette course
         for i in range(len(ok)):
             for j in range(i + 1, len(ok)):
                 w = _ahead(ok[i], ok[j], trot)
                 if w is None:
                     continue
                 win, los = (ok[i], ok[j]) if w else (ok[j], ok[i])
-                beat[win["horse_key"]].append((los["horse_key"], hid))
-                lost[los["horse_key"]].setdefault(win["horse_key"], []).append(hid)
+                kw, kl = win["horse_key"], los["horse_key"]
+                # le battu sert de maillon dans A > B (course 1), le vainqueur dans B > X (course 2) : on écarte les accessits lointains
+                if kl in close:
+                    beat[kw].append((kl, hid))
+                if kw in close:
+                    lost[kl].setdefault(kw, []).append(hid)
+    by_mid = defaultdict(list)                              # B -> [(X, course)] : partants du jour battus par B (index, évite la double boucle)
+    for kx in nums:
+        for mid, hs in lost.get(kx, {}).items():
+            by_mid[mid].extend((kx, h2) for h2 in hs)
     direct = {frozenset((p["a"], p["b"])) for p in direct_pairs}
     out = defaultdict(list)
     for ka, na in nums.items():
         for mid, h1 in beat.get(ka, []):
-            if mid in (ka,):
+            if mid == ka:
                 continue
-            for kx, nx in nums.items():
-                if kx == ka or frozenset((na, nx)) in direct:
+            for kx, h2 in by_mid.get(mid, ()):
+                nx = nums[kx]
+                if kx == ka or frozenset((na, nx)) in direct or h2 == h1:
                     continue
-                for h2 in lost.get(kx, {}).get(mid, []):
-                    if h2 == h1:
-                        continue
-                    r1, r2 = races[h1], races[h2]
-                    out[(na, nx)].append({
-                        "a": na, "x": nx, "via_key": mid, "via_num": nums.get(mid),
-                        "via": names.get(mid) or (today[mid]["name"] if mid in today else mid),
-                        "d1": r1["date"], "h1": r1["hippodrome"], "dist1": r1["distance"],
-                        "d2": r2["date"], "h2": r2["hippodrome"], "dist2": r2["distance"]})
+                r1, r2 = races[h1], races[h2]
+                out[(na, nx)].append({
+                    "a": na, "x": nx, "via_key": mid, "via_num": nums.get(mid),
+                    "via": names.get(mid) or (today[mid]["name"] if mid in today else mid),
+                    "d1": r1["date"], "h1": r1["hippodrome"], "dist1": r1["distance"],
+                    "d2": r2["date"], "h2": r2["hippodrome"], "dist2": r2["distance"]})
     chains = []
     for lst in out.values():                      # au plus 2 chaînes par couple, les plus récentes
         lst.sort(key=lambda c: min(c["d1"], c["d2"]), reverse=True)

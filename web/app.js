@@ -163,6 +163,19 @@ function equipBadges(x, disc) {
   if (x.unraced) out.push('<span class="badge b-new">Inédit</span>');
   return out.join(" ");
 }
+const SHOE_LBL = {FERRE: "ferré", D4: "déferré 4", DA: "déferré avant", DP: "déferré arrière"};
+const shoeChange = x => {
+  const c = x.shoe_change;
+  if (!c) return "";
+  const cls = c.kind === "DEFERRE" ? "chg-d" : c.kind === "REFERRE" ? "chg-f" : "chg-m";
+  return `<span class="badge chg ${cls}" title="Ferrure différente de la course précédente">🔄 ${SHOE_LBL[c.from] || esc(c.from)} → ${SHOE_LBL[c.to] || esc(c.to)}</span>`;
+};
+const trainerRuns = x => {
+  const c = x.trainer_ctx, st = c && c.stats;
+  const s = st && ((st.d365 && st.d365.runs) ? [st.d365, "12 mois"] : (st.d75 && st.d75.runs) ? [st.d75, "75 j"] : null);
+  const nm = x.trainer || (c && c.name);
+  return nm ? `<span class="mut"> · entr. ${esc(nm)}${s ? ` <b>${s[0].runs}</b> courses/${s[1]}` : ""}</span>` : "";
+};
 const shoeMini = (x, disc) => (TROT.includes(disc) && SHOES[x.shoes] && SHOES[x.shoes][1])
   ? `<span class="badge ${SHOES[x.shoes][0]} mini">${SHOE_SVG(true)}<b>${SHOES[x.shoes][2]}</b></span>` : "";
 
@@ -324,10 +337,11 @@ async function detailImpl(id) {
       <div class="row"><span class="num">${x.num}</span><b class="sp">${esc(x.name)}</b> ${shoeMini(x, r.discipline)}
         ${x.role ? `<span class="pill ${x.role}">${x.role}</span>` : ""}
         ${x.finish_pos ? `<span class="${x.finish_pos <= 3 ? "ok" : "mut"}">${x.finish_pos}ᵉ</span>` : ""}<span class="chev">›</span></div>
-      <div class="mut">${esc(x.jockey || "")} ${x.odds ? `<span class="cote">cote ${cote(x.odds)}</span>${trendIc(x.odds_trend)}` : '<span class="mut">cote N/C</span>'}${favTag(x)}</div>
+      <div class="mut">${esc(x.jockey || "")}${trainerRuns(x)} ${x.odds ? `<span class="cote">cote ${cote(x.odds)}</span>${trendIc(x.odds_trend)}` : '<span class="mut">cote N/C</span>'}${favTag(x)}</div>
       <div class="row" style="margin-top:4px"><span>Confiance <b>${(x.confidence || 0).toFixed(0)}%</b></span><span class="sp"></span>
         <span class="mut">Vict. ${pct((x.p_pub ?? x.p_win) || 0)} · Top3 ${pct(x.p_top3 || 0)}</span></div>
       <div class="bar"><i style="width:${(100 * ((x.p_pub ?? x.p_win) || 0) / maxp).toFixed(0)}%"></i></div>
+      ${x.shoe_change ? `<div>${shoeChange(x)}</div>` : ""}
       <div class="chips">${(x.pros || []).map(p => `<span>+ ${esc(p)}</span>`).join("")}${(x.cons || []).map(p => `<span class="neg">− ${esc(p)}</span>`).join("")}</div>
       ${x.post_mortem ? `<div class="mut">Analyse post-course : ${esc(x.post_mortem)}</div>` : ""}
     </div>`).join("");

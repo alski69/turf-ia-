@@ -84,6 +84,19 @@ def favorite_lines(ref, line_data, names, pwin):
     return {"by_num": by, "top": top}
 
 
+def _shoe_change(conn, race, x):
+    """Changement de ferrure par rapport à la DERNIÈRE course connue du cheval (trot seulement ; ferrure connue des deux côtés, sinon rien)."""
+    if race.get("discipline") not in ("ATTELE", "MONTE") or not x.get("horse_key"):
+        return None
+    last = opportunity._last_run(conn, x["horse_key"], race["date"])
+    now, old = x.get("shoes"), (last or {}).get("shoes")
+    if not now or not old or now == old:
+        return None
+    kind = ("DEFERRE" if now.startswith("D") and not old.startswith("D") else
+            "REFERRE" if now == "FERRE" else "MODIFIE")
+    return {"from": old, "to": now, "kind": kind}
+
+
 def export_day(conn, date_iso, out=None, predict=True, main=True):
     out = pathlib.Path(out or config.EXPORT_DIR)
     ids = db.rows(conn, "SELECT race_id FROM races WHERE date=? ORDER BY reunion, course", (date_iso,))
@@ -120,7 +133,7 @@ def export_day(conn, date_iso, out=None, predict=True, main=True):
                       "age": x.get("age"), "sex": x.get("sex"), "nb_races": x.get("nb_races"), "nb_wins": x.get("nb_wins"),
                       "weight": x.get("weight"), "draw": x.get("draw"), "extra_dist": x.get("extra_dist") or 0,
                       "handicap_value": x.get("handicap_value"), "trainer": x.get("trainer"),
-                      "trainer_ctx": trainers.get(d["num"])})
+                      "trainer_ctx": trainers.get(d["num"]), "shoe_change": _shoe_change(conn, race, x)})
         # cotes (PMU) : favori du marché = plus petite cote ; strictement informatif, jamais utilisé pour calculer nos pronostics ici
         priced = sorted((d["odds"], d["num"]) for d in res["runners"] if d.get("odds"))
         favs = {n: i + 1 for i, (_, n) in enumerate(priced)}

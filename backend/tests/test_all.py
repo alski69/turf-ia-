@@ -837,3 +837,14 @@ def test_zeturf_shoes_icons():
     tr = BeautifulSoup('<tr><td><span class="deferres generic-inconnue"></span></td></tr>', "html.parser")
     assert zeturf.parse_shoes_zt(tr, True) is None       # icône inconnue : jamais « ferré » par défaut
     assert zeturf.parse_shoes_zt(BeautifulSoup("<tr></tr>", "html.parser"), False) is None   # galop : non suivi
+
+
+def test_shoe_change_vs_previous_run(conn):
+    for rid, d, sh in (("A", "2026-01-01", "FERRE"), ("B", "2026-02-01", "D4")):
+        conn.execute("INSERT INTO races(race_id,date,discipline,status) VALUES(?,?,'ATTELE','SETTLED')", (rid, d))
+        conn.execute("INSERT INTO runners(race_id,num,horse_key,name,status,shoes) VALUES(?,1,'h','H','PARTANT',?)", (rid, sh))
+    conn.commit()
+    race = {"discipline": "ATTELE", "date": "2026-02-01"}
+    assert export._shoe_change(conn, race, {"horse_key": "h", "shoes": "D4"}) == {"from": "FERRE", "to": "D4", "kind": "DEFERRE"}
+    assert export._shoe_change(conn, race, {"horse_key": "h", "shoes": "FERRE"}) is None
+    assert export._shoe_change(conn, {"discipline": "PLAT", "date": "2026-02-01"}, {"horse_key": "h", "shoes": "D4"}) is None

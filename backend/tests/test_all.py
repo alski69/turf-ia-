@@ -901,3 +901,18 @@ def test_refresh_shoes_rereads_previous_race(conn, monkeypatch):
     assert pmu.refresh_shoes(conn, "2026-12-14")["shoes_reread_races"] == 0                       # déjà exacte : pas relue
     race = {"discipline": "ATTELE", "date": "2026-12-14"}
     assert export._shoe_change(conn, race, {"horse_key": "h", "shoes": "PA"})["kind"] == "REFERRE"  # plaqué 4 -> plaqué avant (exact)
+
+
+def test_backfill_shoes_all_old_trot_races(conn, monkeypatch):
+    from turf.collect import pmu
+    for rid, d, disc in (("20261101_R1_C1", "2026-11-01", "ATTELE"), ("20261102_R2_C3", "2026-11-02", "MONTE"), ("20261102_R3_C1", "2026-11-02", "PLAT")):
+        conn.execute("INSERT INTO races(race_id,date,discipline,status) VALUES(?,?,?,'SETTLED')", (rid, d, disc))
+        conn.execute("INSERT INTO runners(race_id,num,horse_key,name,status,shoes) VALUES(?,1,'h','H','PARTANT','FERRE')", (rid,))
+    conn.commit()
+    seen = []
+    monkeypatch.setattr(pmu, "get_json", lambda path: seen.append(path) or {"participants": [{"numPmu": 1, "deferre": "PROTEGE_ANTERIEURS"}]})
+    out = pmu.backfill_shoes(conn, "2026-12-14")
+    assert out["backfill_races"] == 2 and out["shoes_corrected"] == 2 and out["remaining"] == 0     # le plat n'est pas relu
+    assert seen == ["/programme/02112026/R2/C3/participants", "/programme/01112026/R1/C1/participants"]   # plus récentes d'abord
+    assert {r[0] for r in conn.execute("SELECT shoes FROM runners WHERE race_id<>'20261102_R3_C1'")} == {"PA"}
+    assert pmu.backfill_shoes(conn, "2026-12-14")["backfill_races"] == 0                                # rien à refaire

@@ -292,6 +292,33 @@ def collect_day(conn, date_iso, history=True):
     return {"date": date_iso, "races": len(races), "ok": n_ok}
 
 
+def reread_shoes(conn, race_ids, pause=0.05):
+    """Relit au PMU la ferrure EXACTE (plaqué compris) des partants des courses données et met à jour shoes / shoes_raw.
+    Ne touche à rien d'autre (statut, arrivée, cotes restent tels quels)."""
+    done = fixed = 0
+    for rid in race_ids:
+        try:
+            d, rr, cc = rid.split("_")
+            js = get_json(f"/programme/{d[6:8]}{d[4:6]}{d[0:4]}/{rr}/{cc}/participants") or {}
+            for p in js.get("participants") or []:
+                num = int(p["numPmu"])
+                cur = conn.execute("SELECT shoes FROM runners WHERE race_id=? AND num=?", (rid, num)).fetchone()
+                if cur is None:
+                    continue
+                new = parse_shoes(p.get("deferre"))
+                fixed += new != cur["shoes"]
+                conn.execute("UPDATE runners SET shoes=?, shoes_raw=? WHERE race_id=? AND num=?", (new, str(p.get("deferre") or "FERRE"), rid, num))
+            done += 1
+            if done % 50 == 0:
+                conn.commit()
+            if pause:
+                time.sleep(pause)
+        except Exception as e:                      # une course illisible ne bloque pas les autres
+            log.warning("ferrure de %s non relue: %s", rid, e)
+    conn.commit()
+    return done, fixed
+
+
 def refresh_shoes(conn, date_iso, max_races=150):
     """Relit au PMU la ferrure EXACTE (plaqué compris) de la DERNIÈRE course de chaque partant au trot du jour, quand cette course
     a été lue avant la prise en compte du plaqué (shoes_raw vide). Sert à comparer la ferrure du jour à la précédente sans erreur."""
@@ -304,24 +331,17 @@ def refresh_shoes(conn, date_iso, max_races=150):
             ORDER BY r.date DESC LIMIT 1""", (k, date_iso)).fetchone()
         if q and q["shoes_raw"] is None and q["race_id"] not in todo:
             todo.append(q["race_id"])
-    done = fixed = 0
-    for rid in todo[:max_races]:
-        try:
-            d, rr, cc = rid.split("_")
-            js = get_json(f"/programme/{d[6:8]}{d[4:6]}{d[0:4]}/{rr}/{cc}/participants") or {}
-            for p in js.get("participants") or []:
-                raw = str(p.get("deferre") or "FERRE")
-                cur = conn.execute("SELECT shoes FROM runners WHERE race_id=? AND num=?", (rid, int(p["numPmu"]))).fetchone()
-                if cur is None:
-                    continue
-                new = parse_shoes(p.get("deferre"))
-                fixed += new != cur["shoes"]
-                conn.execute("UPDATE runners SET shoes=?, shoes_raw=? WHERE race_id=? AND num=?", (new, raw, rid, int(p["numPmu"])))
-            done += 1
-        except Exception as e:                      # une course illisible ne bloque pas les autres
-            log.warning("ferrure de %s non relue: %s", rid, e)
-    conn.commit()
+    done, fixed = reread_shoes(conn, todo[:max_races], pause=0)
     return {"shoes_reread_races": done, "shoes_corrected": fixed, "pending": max(0, len(todo) - max_races)}
+
+
+def backfill_shoes(conn, before_iso, limit=2500):
+    """Toutes les courses de trot PMU passées encore lues « à l'ancienne » (plaqué confondu avec ferré), les plus récentes d'abord."""
+    ids = [r[0] for r in conn.execute("""SELECT DISTINCT r.race_id FROM races r JOIN runners x USING(race_id)
+        WHERE r.discipline IN ('ATTELE','MONTE') AND COALESCE(r.source,'')<>'ZETURF' AND r.date<? AND x.shoes_raw IS NULL
+        ORDER BY r.date DESC""", (before_iso,))]
+    done, fixed = reread_shoes(conn, ids[:limit])
+    return {"backfill_races": done, "shoes_corrected": fixed, "remaining": max(0, len(ids) - limit)}
 
 
 def refresh_arrivals(conn, date_iso):

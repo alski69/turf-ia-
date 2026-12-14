@@ -10,7 +10,7 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: "evening (pronostics de demain) | morning | odds (rafraîchit les cotes) | zebackfill (historique des réunions hors PMU) | ztlines (historique complet Zone-Turf pour les lignes) | fixhist (nettoie l'historique) | repair (répare + réapprend) | replay (rattrapage d'apprentissage) | daily | nightly | backfill"
+        description: "evening (pronostics de demain) | morning | odds (rafraîchit les cotes) | zebackfill (historique des réunions hors PMU) | ztlines (historique complet Zone-Turf pour les lignes) | fixhist (nettoie l'historique) | reshoe (relit la ferrure exacte, plaqué compris) | repair (répare + réapprend) | replay (rattrapage d'apprentissage) | daily | nightly | backfill"
         default: "evening"
 permissions: {contents: write, pages: write, id-token: write}
 concurrency: {group: turf, cancel-in-progress: false}

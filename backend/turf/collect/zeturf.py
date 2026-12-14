@@ -220,6 +220,16 @@ def collect_day(conn, date_iso, history=True, store=True, wanted=None):
     return {"zeturf_reunions": len(extra), "zeturf_races": races, "skipped": skipped}
 
 
+def refresh_shoes(conn, date_iso):
+    """Relit les courses de trot hors PMU du jour pas encore courues : ferrure exacte (plaqué compris)."""
+    wanted = {r[0] for r in conn.execute(
+        """SELECT race_id FROM races WHERE date=? AND source='ZETURF' AND discipline IN ('ATTELE','MONTE') AND status<>'SETTLED'
+           AND NOT EXISTS (SELECT 1 FROM runners x WHERE x.race_id=races.race_id AND x.finish_pos IS NOT NULL)""", (date_iso,))}
+    if not wanted:
+        return {"zeturf_shoes": 0}
+    return collect_day(conn, date_iso, history=False, store=True, wanted=wanted)
+
+
 def refresh_arrivals(conn, date_iso):
     """Courses hors PMU déjà parties (depuis > 25 min) dont l'arrivée n'est pas encore connue : on relit uniquement celles-là."""
     limit = int((time.time() - 25 * 60) * 1000)

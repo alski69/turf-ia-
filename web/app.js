@@ -270,12 +270,13 @@ function expertBlock(r, full) {
   return html + "</div>";
 }
 // ------------------------------------------------------------------ opportunités (bloc expérimental, lecture seule)
-const SHOE_TXT = {FERRE: "ferré", DA: "déferré antérieurs", DP: "déferré postérieurs", D4: "déferré des 4"};
+const SHOE_TXT = {FERRE: "ferré", DA: "déferré antérieurs", DP: "déferré postérieurs", D4: "déferré des 4", P4: "plaqué des 4",
+  PA: "plaqué antérieurs", PP: "plaqué postérieurs", DA_PP: "déferré antérieurs + plaqué postérieurs", DP_PA: "déferré postérieurs + plaqué antérieurs"};
 const VERD = {SUPERIEUR: ["ok", "meilleur"], INFERIEUR: ["ko", "moins bon"], EQUIVALENT: ["mut", "équivalent"], INSUFFISANT: ["mut", "trop peu de données"]};
 function trigTxt(t) {
   const st = t.sign > 0 ? '<span class="ok">▲</span>' : t.sign < 0 ? '<span class="ko">▼</span>' : '<span class="mut">●</span>';
   if (t.type === "FERRURE") {
-    const k = {PREMIER_DEFERRE: "1er déferrage", DEFERRE: "déferré", REFERRE: "referré"}[t.kind] || "ferrure modifiée";
+    const k = {PREMIER_DEFERRE: "1er déferrage", DEFERRE: "allégé", REFERRE: t.to === "FERRE" ? "referré" : "moins allégé"}[t.kind] || "ferrure modifiée";
     return `${st} ${k} (${esc(SHOE_TXT[t.from] || t.from)} → ${esc(SHOE_TXT[t.to] || t.to)}) · avec cette ferrure : ${t.top3_same}/${t.n_same} dans les 3, autrement : ${t.top3_other}/${t.n_other}`;
   }
   return `${st} nouveau ${esc(t.who)} : ${esc(t.to)} (avant ${esc(t.from)}) · ensemble : ${t.tandem.top3}/${t.tandem.n} dans les 3 · forme 90 j : ${t.form90.top3}/${t.form90.n}`;

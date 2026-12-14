@@ -15,7 +15,7 @@ def target_day():
 
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="turf")
-    ap.add_argument("cmd", choices=["collect", "predict", "results", "train", "export", "daily", "nightly", "evening", "morning", "odds", "zebackfill", "ztlines", "diag", "backtest", "backfill", "replay", "repair", "fixhist", "demo"])
+    ap.add_argument("cmd", choices=["collect", "predict", "results", "train", "export", "daily", "nightly", "evening", "morning", "odds", "zebackfill", "ztlines", "diag", "backtest", "reshoe", "backfill", "replay", "repair", "fixhist", "demo"])
     ap.add_argument("--date", default=None)
     ap.add_argument("--days", type=int, default=30)
     ap.add_argument("--no-history", action="store_true")
@@ -149,6 +149,21 @@ def main(argv=None):
         print(maintenance.merge_duplicate_hist(conn))
         pub = target_day()
         print({"date": pub, "races_exported": export.publish_day(conn, pub, predict=False)}); export.export_stats(conn)
+    elif a.cmd == "reshoe":                      # une fois : ferrure exacte (plaqué compris) partout : historique du trot + courses du jour/de demain
+        from .collect import zeturf
+        today = dt.datetime.now(ZoneInfo("Europe/Paris")).date().isoformat()
+        pub = target_day()
+        print(pmu().backfill_shoes(conn, today, limit=a.limit or 2500))
+        for d in sorted({today, pub}):
+            print(pmu().collect_day(conn, d, history=False))        # courses non réglées : relues avec la nouvelle lecture
+            for f in (lambda: pmu().refresh_arrivals(conn, d), lambda: zeturf.refresh_shoes(conn, d)):
+                try:
+                    print(f())
+                except Exception as e:
+                    print({"reshoe": "étape ignorée", "error": str(e)})
+        for d in sorted({today, pub}):
+            print({"date": d, "races_exported": export.publish_day(conn, d, predict=False)})
+        export.export_stats(conn)
     elif a.cmd == "backtest":                    # banc d'essai hors échantillon (lecture seule) : rien n'est modifié ni publié
         from . import backtest
         print(json.dumps(backtest.report(conn, window_days=a.days, stability=a.limit or 0), ensure_ascii=False, indent=1))

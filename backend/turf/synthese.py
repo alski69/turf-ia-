@@ -65,7 +65,7 @@ def one(conn, race, r, d, hist, tctx):
             bits.append((5, -1, f"Entraîneur en méforme ({round(100 * rate)}% placés sur {st['runs']} courses/75 j)"))
     jt = hum["jockey_trainer"]
     if jt and jt["n"] >= 8 and jt["top3"] / jt["n"] >= 0.5:
-        bits.append((4, 1, f"Duo jockey/entraîneur performant ({round(100 * jt['top3'] / jt['n'])}% placés sur {jt['n']})"))
+        bits.append((4, 1, f"Duo jockey/entraîneur performant ({round(100 * jt['top3'] / jt['n'])}% placés sur {jt['n']} courses)"))
     # 4. hippodrome et distance
     ref = references(hist, race)
     tr_ = ref["same_track"]

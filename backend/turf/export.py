@@ -1,7 +1,7 @@
 """Export JSON statique consommé par la PWA (hébergée gratuitement sur GitHub Pages)."""
 from __future__ import annotations
 import json, pathlib, datetime as dt
-from . import db, engine, config, music, opportunity, expert, outsider, synthese
+from . import db, engine, config, music, opportunity, expert, outsider, synthese, shoes
 from .features import trainer_context, race_inputs
 
 
@@ -85,16 +85,12 @@ def favorite_lines(ref, line_data, names, pwin):
 
 
 def _shoe_change(conn, race, x):
-    """Changement de ferrure par rapport à la DERNIÈRE course connue du cheval (trot seulement ; ferrure connue des deux côtés, sinon rien)."""
+    """Changement de ferrure par rapport à la DERNIÈRE course connue du cheval (trot seulement), plaqué compris.
+    Course précédente lue avant la prise en compte du plaqué : seule la partie « déferré » est comparée (aucun faux changement)."""
     if race.get("discipline") not in ("ATTELE", "MONTE") or not x.get("horse_key"):
         return None
-    last = opportunity._last_run(conn, x["horse_key"], race["date"])
-    now, old = x.get("shoes"), (last or {}).get("shoes")
-    if not now or not old or now == old:
-        return None
-    kind = ("DEFERRE" if now.startswith("D") and not old.startswith("D") else
-            "REFERRE" if now == "FERRE" else "MODIFIE")
-    return {"from": old, "to": now, "kind": kind}
+    last = opportunity._last_run(conn, x["horse_key"], race["date"]) or {}
+    return shoes.change(last.get("shoes"), last.get("shoes_raw") is not None, x.get("shoes"))
 
 
 def export_day(conn, date_iso, out=None, predict=True, main=True):

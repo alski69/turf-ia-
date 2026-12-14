@@ -100,10 +100,12 @@ def _draw_bias(conn, race):
 
 
 def _last_shoes(conn, key, before):
-    # ferrure CONNUE seulement : les partants ZEturf n'ont pas de ferrure fiable (anciennement « FERRE » par défaut -> faux signal)
-    r = conn.execute("""SELECT shoes FROM runners JOIN races USING(race_id) WHERE horse_key=? AND date<?
-        AND runners.status='PARTANT' AND shoes IS NOT NULL AND COALESCE(races.source,'')<>'ZETURF' ORDER BY date DESC LIMIT 1""", (key, before)).fetchone()
-    return r["shoes"] if r else None
+    """(code, exacte ?) de la dernière ferrure CONNUE du cheval. exacte = lue avec le plaqué (shoes_raw renseigné) ;
+    les lignes ZEturf anciennes (ferrure inventée « ferré ») sont ignorées."""
+    r = conn.execute("""SELECT shoes, shoes_raw FROM runners JOIN races USING(race_id) WHERE horse_key=? AND date<?
+        AND runners.status='PARTANT' AND shoes IS NOT NULL AND (COALESCE(races.source,'')<>'ZETURF' OR shoes_raw IS NOT NULL)
+        ORDER BY date DESC LIMIT 1""", (key, before)).fetchone()
+    return (r["shoes"], r["shoes_raw"] is not None) if r else (None, False)
 
 
 def _start_apt(conn, key, mode, before):

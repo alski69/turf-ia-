@@ -127,8 +127,9 @@ _SHOES = {"DEFERRE_ANTERIEURS_POSTERIEURS": "D4", "DEFERRE_ANTERIEURS": "DA", "D
 
 
 def parse_shoes(s):
-    """Ferrure PMU -> FERRE | DA | DP | D4. Lit aussi les formes mixtes (« déferré des postérieurs, protégé/plaqué des antérieurs » = DP)
-    qui, avant, tombaient à tort dans « ferré »."""
+    """Ferrure PMU -> code de turf.shoes (FERRE, D4, DA, DP, P4, PA, PP, DA_PP, DP_PA).
+    « PROTEGE » (= plaqué) est lu comme tel : avant décembre 2026 il était confondu avec « ferré »."""
+    from ..shoes import from_sides
     s = str(s or "").upper()
     if s in _SHOES:
         return _SHOES[s]
@@ -141,13 +142,7 @@ def parse_shoes(s):
             ant = state
         elif tok.startswith("POSTERIEUR"):
             post = state
-    if ant == "D" and post == "D":
-        return "D4"
-    if ant == "D":
-        return "DA"
-    if post == "D":
-        return "DP"
-    return "FERRE"
+    return from_sides(ant, post)
 
 
 _PARIS = ZoneInfo("Europe/Paris")
@@ -209,7 +204,7 @@ def parse_participants(js, race):
             "earnings": ((p.get("gainsParticipant") or {}).get("gainsCarriere") or 0) / 100.0 or None,
             "handicap_value": p.get("handicapValeur"), "weight": _kg(w), "draw": p.get("placeCorde"),
             "extra_dist": p.get("handicapDistance") or 0,
-            "shoes": parse_shoes(p.get("deferre")),
+            "shoes": parse_shoes(p.get("deferre")), "shoes_raw": str(p.get("deferre") or "FERRE"),
             "blinkers": 0 if str(p.get("oeilleres") or "SANS_OEILLERES").startswith("SANS") else 1,
             "unraced": 1 if p.get("indicateurInedit") else 0, "odds": odds,
             "odds_ref": (p.get("dernierRapportReference") or {}).get("rapport"),
@@ -295,6 +290,38 @@ def collect_day(conn, date_iso, history=True):
         except Exception as e:                      # une course en échec ne bloque pas les autres
             log.warning("course %s ignorée: %s", r["race_id"], e)
     return {"date": date_iso, "races": len(races), "ok": n_ok}
+
+
+def refresh_shoes(conn, date_iso, max_races=150):
+    """Relit au PMU la ferrure EXACTE (plaqué compris) de la DERNIÈRE course de chaque partant au trot du jour, quand cette course
+    a été lue avant la prise en compte du plaqué (shoes_raw vide). Sert à comparer la ferrure du jour à la précédente sans erreur."""
+    keys = [r[0] for r in conn.execute("""SELECT DISTINCT x.horse_key FROM runners x JOIN races r USING(race_id)
+        WHERE r.date=? AND r.discipline IN ('ATTELE','MONTE') AND x.status='PARTANT'""", (date_iso,))]
+    todo = []
+    for k in keys:
+        q = conn.execute("""SELECT x.race_id, x.shoes_raw FROM runners x JOIN races r USING(race_id)
+            WHERE x.horse_key=? AND r.date<? AND x.status='PARTANT' AND x.shoes IS NOT NULL AND COALESCE(r.source,'')<>'ZETURF'
+            ORDER BY r.date DESC LIMIT 1""", (k, date_iso)).fetchone()
+        if q and q["shoes_raw"] is None and q["race_id"] not in todo:
+            todo.append(q["race_id"])
+    done = fixed = 0
+    for rid in todo[:max_races]:
+        try:
+            d, rr, cc = rid.split("_")
+            js = get_json(f"/programme/{d[6:8]}{d[4:6]}{d[0:4]}/{rr}/{cc}/participants") or {}
+            for p in js.get("participants") or []:
+                raw = str(p.get("deferre") or "FERRE")
+                cur = conn.execute("SELECT shoes FROM runners WHERE race_id=? AND num=?", (rid, int(p["numPmu"]))).fetchone()
+                if cur is None:
+                    continue
+                new = parse_shoes(p.get("deferre"))
+                fixed += new != cur["shoes"]
+                conn.execute("UPDATE runners SET shoes=?, shoes_raw=? WHERE race_id=? AND num=?", (new, raw, rid, int(p["numPmu"])))
+            done += 1
+        except Exception as e:                      # une course illisible ne bloque pas les autres
+            log.warning("ferrure de %s non relue: %s", rid, e)
+    conn.commit()
+    return {"shoes_reread_races": done, "shoes_corrected": fixed, "pending": max(0, len(todo) - max_races)}
 
 
 def refresh_arrivals(conn, date_iso):

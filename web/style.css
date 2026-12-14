@@ -32,7 +32,7 @@ footer{font-size:11px;color:var(--mut);padding:18px 14px 30px;text-align:center}
 .yr{align-self:center;color:var(--mut);font-size:12px;padding:0 2px}
 .badge{display:inline-flex;align-items:center;gap:5px;border-radius:99px;padding:3px 10px;font-size:13px;background:var(--line);margin:2px 4px 2px 0}
 .badge svg{flex:none}.badge.mini{padding:1px 7px;font-size:12px}
-.shoe-d4{background:#b3392f;color:#fff}.shoe-da{background:#d98a1f;color:#fff}.shoe-dp{background:#7a4fb0;color:#fff}.shoe-f{background:var(--line);color:var(--ink)}
+.shoe-d4{background:#b3392f;color:#fff}.shoe-da{background:#d98a1f;color:#fff}.shoe-dp{background:#7a4fb0;color:#fff}.shoe-f{background:var(--line);color:var(--ink)}.shoe-p{background:#2f7d8c;color:#fff}
 .b-eye{background:#2b6cb033}.b-new{background:var(--acc);color:#111}.b-eng{background:#0f3d2e22}
 @media(prefers-color-scheme:dark){.b-eng{background:#ffffff18}}
 table.kv td{padding:4px 6px 4px 0;vertical-align:top;border-bottom:1px solid var(--line)}table.kv td:first-child{color:var(--mut);white-space:nowrap}

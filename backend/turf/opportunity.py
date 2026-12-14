@@ -24,7 +24,7 @@ from __future__ import annotations
 from collections import defaultdict
 from datetime import date, timedelta
 
-from . import lines as L
+from . import shoes, lines as L
 from . import music as mu
 from .config import going_score
 from .db import rows
@@ -137,8 +137,9 @@ def _rate(conn, where, args):
 
 
 def _last_run(conn, key, before):
-    r = conn.execute("""SELECT shoes, jockey FROM runners JOIN races USING(race_id) WHERE horse_key=? AND date<?
-        AND runners.status='PARTANT' AND COALESCE(races.source,'')<>'ZETURF' ORDER BY date DESC LIMIT 1""", (key, before)).fetchone()
+    r = conn.execute("""SELECT shoes, shoes_raw, jockey FROM runners JOIN races USING(race_id) WHERE horse_key=? AND date<?
+        AND runners.status='PARTANT' AND (COALESCE(races.source,'')<>'ZETURF' OR shoes_raw IS NOT NULL)
+        ORDER BY date DESC LIMIT 1""", (key, before)).fetchone()
     return dict(r) if r else None
 
 
@@ -153,12 +154,12 @@ def triggers(conn, race, rrows):
         if last:
             # ferrure
             s_now, s_old = r.get("shoes"), last.get("shoes")
-            if s_now and s_old and s_now != s_old:           # ferrure inconnue d'un côté (ZEturf) : aucun changement affirmé
+            ch = shoes.change(s_old, last.get("shoes_raw") is not None, s_now)   # plaqué compris ; ligne ancienne : partie « déferré » seule
+            if ch:
                 n_all, _ = _rate(conn, "horse_key=? AND date<?", (k, d0))
                 n_d, _ = _rate(conn, "horse_key=? AND date<? AND shoes LIKE 'D%'", (k, d0))
                 kind = ("PREMIER_DEFERRE" if s_now.startswith("D") and n_d == 0 and n_all > 0 else
-                        "DEFERRE" if s_now.startswith("D") and not s_old.startswith("D") else
-                        "REFERRE" if s_now == "FERRE" else "FERRURE_MODIFIEE")
+                        "DEFERRE" if ch["kind"] == "DEFERRE" else "REFERRE" if ch["kind"] == "REFERRE" else "FERRURE_MODIFIEE")
                 pn, pp = _rate(conn, "shoes=? AND discipline=? AND date<?", (s_now, disc, d0))
                 prior = _shrunk(pp, pn, 0.27, 50)                          # réussite générale de cette ferrure dans la discipline
                 n1, p1 = _rate(conn, "horse_key=? AND shoes=? AND date<?", (k, s_now, d0))

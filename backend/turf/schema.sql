@@ -23,7 +23,8 @@ CREATE TABLE IF NOT EXISTS runners(
   handicap_value REAL, weight REAL,   -- kg porté aujourd'hui (plat/obstacle/monté)
   draw INTEGER,                       -- numéro de corde (plat)
   extra_dist INTEGER DEFAULT 0,       -- recul en mètres (trot)
-  shoes TEXT,                         -- FERRE | DA | DP | D4
+  shoes TEXT,                         -- FERRE | DA | DP | D4 | P4 | PA | PP | DA_PP | DP_PA (voir turf/shoes.py)
+  shoes_raw TEXT,                     -- valeur brute de la source (vide = lue avant la prise en compte du plaqué)
   blinkers INTEGER DEFAULT 0, unraced INTEGER DEFAULT 0,
   odds REAL, odds_ref REAL,
   status TEXT DEFAULT 'PARTANT',      -- PARTANT | NON_PARTANT

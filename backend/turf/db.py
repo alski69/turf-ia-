@@ -22,6 +22,8 @@ def _migrate(conn):
     cols = {r["name"] for r in conn.execute("PRAGMA table_info(hist_results)")}
     if "name" not in cols:
         conn.execute("ALTER TABLE hist_results ADD COLUMN name TEXT")
+    if "shoes_raw" not in {r["name"] for r in conn.execute("PRAGMA table_info(runners)")}:
+        conn.execute("ALTER TABLE runners ADD COLUMN shoes_raw TEXT")   # ferrure brute (plaqué compris) ; vide = ancienne lecture
     if "p_pub" not in {r["name"] for r in conn.execute("PRAGMA table_info(predictions)")}:
         conn.execute("ALTER TABLE predictions ADD COLUMN p_pub REAL")     # probabilité publiée (mélange marché) ; p_win = modèle seul
     # noms connus via nos propres partants (les autres seront renseignés à la prochaine collecte)

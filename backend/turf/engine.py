@@ -64,6 +64,18 @@ def load_gbm(disc):
     return model
 
 
+def _shoe_lab(k, r):
+    """Libellé de ferrure fidèle à ce que porte le cheval (plaqué n'est pas déferré)."""
+    sh = r.get("shoes") or "FERRE"
+    if k == "shoe_d4":
+        return {"D4": "déferré 4 pieds", "P4": "plaqué des 4", "DA_PP": "déferré antérieurs + plaqué postérieurs",
+                "DP_PA": "déferré postérieurs + plaqué antérieurs"}.get(sh)
+    if k == "shoe_new":
+        return ("déferrage inédit" if sh in ("D4", "DA", "DP", "DA_PP", "DP_PA") else
+                "plaquage inédit" if sh in ("P4", "PA", "PP") else None)
+    return None
+
+
 def top3_probs(p, seed, sims=6000):
     """Probabilité d'arriver dans les 3 premiers sous Plackett-Luce (astuce de Gumbel)."""
     rng = np.random.default_rng(zlib.crc32(seed.encode()))
@@ -128,7 +140,7 @@ def analyse_race(conn, race_id, store=True, use_gbm=True, mask_odds=False):
         elif ((r.get("odds") or 0) >= 20 or (not r.get("odds") and rank[n] > nrun / 2)) and t3[i] >= 0.85 * 3 / nrun:
             role = "TOCARD"
         contrib = sorted(((W[k] * z[n][k], k) for k in names), reverse=True)
-        pos = [LABELS.get(k, k) for c, k in contrib[:3] if c > 0.15]
+        pos = [_shoe_lab(k, r) or LABELS.get(k, k) for c, k in contrib[:3] if c > 0.15]
         neg = [NEG_LABELS.get(k) or LABELS.get(k, k) for c, k in contrib[::-1][:2] if c < -0.25]
         out.append({"num": n, "name": r["name"], "jockey": r.get("jockey"), "odds": r.get("odds"),
                     "p_win": float(p_model[i]), "p_pub": float(p[i]), "p_top3": float(t3[i]), "confidence": float(conf), "rank": rank[n],

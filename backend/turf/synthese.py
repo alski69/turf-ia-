@@ -8,8 +8,8 @@ from datetime import date
 from .expert import human, references, _rate
 from .features import _history, trainer_context
 from . import opportunity
+from .shoes import label as shoe_label
 
-SH = {"D4": "déferré des 4", "DA": "déferré des antérieurs", "DP": "déferré des postérieurs", "FERRE": "ferré"}
 MIN_N = 3          # échantillon minimal pour citer un taux
 
 
@@ -30,15 +30,20 @@ def one(conn, race, r, d, hist, tctx):
     # 1. ferrure (trot) : changement par rapport à la dernière course
     ch = d.get("shoe_change")
     if ch:
-        to, old = SH.get(ch["to"], ch["to"]), SH.get(ch["from"], ch["from"])
+        to, old = shoe_label(ch["to"]), shoe_label(ch["from"])
+        if not ch.get("exact") and ch["from"] == "FERRE":
+            old = "ferré (ou plaqué)"                      # course précédente lue avant la prise en compte du plaqué
         n, p = (lambda q: (q["n"], q["top3"]))(_rate(conn, "horse_key=? AND shoes=? AND date<?", (r["horse_key"], ch["to"], race["date"])))
+        hist_txt = f" (déjà {_pct(p, n)} ainsi)" if n >= MIN_N else " (peu ou pas d'historique ainsi)" if n == 0 else ""
         if ch["kind"] == "DEFERRE":
-            extra = f" (déjà {_pct(p, n)} ainsi)" if n >= MIN_N else " (peu ou pas d'historique ainsi)" if n == 0 else ""
-            bits.append((10, 1 if n < MIN_N or p / n >= 0.3 else 0, f"{to.capitalize()} alors qu'il était {old} à sa dernière course{extra}"))
+            bits.append((10, 1 if n < MIN_N or p / n >= 0.3 else 0, f"{to.capitalize()} alors qu'il était {old} à sa dernière course{hist_txt}"))
         elif ch["kind"] == "REFERRE":
-            bits.append((9, 0, f"Redevient ferré (il était {old} à sa dernière course)"))
+            msg = ("Redevient ferré" if ch["to"] == "FERRE" else f"Moins allégé : {to}")
+            bits.append((9, 0, f"{msg} (il était {old} à sa dernière course)"))
         else:
-            bits.append((9, 0, f"Ferrure modifiée : {old} → {to}"))
+            bits.append((9, 0, f"Ferrure modifiée : {to} (il était {old} à sa dernière course)"))
+    elif disc in ("ATTELE", "MONTE") and r.get("shoes") and r["shoes"] != "FERRE":
+        bits.append((2, 0, f"{shoe_label(r['shoes']).capitalize()} (pas de changement de ferrure relevé)"))
     # 2. jockey : changement / retrouvailles / entente
     hum = human(conn, race, r)
     last = opportunity._last_run(conn, r["horse_key"], race["date"])

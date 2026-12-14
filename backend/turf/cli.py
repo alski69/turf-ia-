@@ -96,6 +96,10 @@ def main(argv=None):
         except Exception as e:
             print({"zeturf_today": "indisponible", "error": str(e)})
         print(collect_all(tomorrow))
+        try:
+            print(pmu().refresh_shoes(conn, tomorrow))        # ferrure exacte (plaqué compris) de la course précédente des partants
+        except Exception as e:
+            print({"refresh_shoes": "indisponible", "error": str(e)})
         print({"date": tomorrow, "races_exported": export.publish_day(conn, tomorrow)}); export.export_stats(conn)
     elif a.cmd == "zebackfill":                  # rattrapage de l'historique des réunions hors PMU (lignes) ; ne touche pas aux courses PMU
         from .collect import zeturf
@@ -152,6 +156,8 @@ def main(argv=None):
         day = target_day()
         try:
             print(pmu().collect_day(conn, day, history=False))
+            for d in {day, dt.datetime.now(ZoneInfo("Europe/Paris")).date().isoformat()}:
+                print(pmu().refresh_shoes(conn, d))           # ferrure exacte (plaqué compris) de la course précédente des partants
             from . import snapshot
             print(snapshot.take(conn))                    # photo des cotes ~T-30 (mesure uniquement, rien d'affiché)
             for d in {day, dt.datetime.now(ZoneInfo("Europe/Paris")).date().isoformat()}:     # + aujourd'hui si on publie déjà demain
@@ -168,6 +174,10 @@ def main(argv=None):
     elif a.cmd == "morning":                     # matin : derniers règlements + rafraîchit le jour (non-partants, cotes)
         yest = (dt.date.fromisoformat(day) - dt.timedelta(days=1)).isoformat()
         print(pmu().collect_results(conn, yest)); print(collect_all(day))
+        try:
+            print(pmu().refresh_shoes(conn, day))
+        except Exception as e:
+            print({"refresh_shoes": "indisponible", "error": str(e)})
         print({"date": day, "races_exported": export.publish_day(conn, day)}); export.export_stats(conn)
     elif a.cmd == "backfill":                    # amorçage : N derniers jours (résultats + historiques)
         for i in range(a.days, 0, -1):

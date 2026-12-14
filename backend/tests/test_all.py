@@ -739,12 +739,12 @@ def test_shoes_parsing_reads_mixed_forms_and_negative_label_is_explicit():
     from turf.disciplines import NEG_LABELS, LABELS
     assert parse_shoes("DEFERRE_ANTERIEURS_POSTERIEURS") == "D4" and parse_shoes("DEFERRE_ANTERIEURS") == "DA"
     assert parse_shoes("DEFERRE_POSTERIEURS") == "DP"
-    assert parse_shoes("DEFERRE_POSTERIEURS_PROTEGE_ANTERIEURS") == "DP"            # « DP/PA » : avant, lu à tort « ferré »
-    assert parse_shoes("PROTEGE_ANTERIEURS_DEFERRE_POSTERIEURS") == "DP"
-    assert parse_shoes("PROTEGE_ANTERIEURS_DEFERRRE_POSTERIEURS") == "DP"           # forme réellement envoyée par le PMU (faute de frappe, 3 R)
-    assert parse_shoes("DEFERRE_ANTERIEURS_PROTEGE_POSTERIEURS") == "DA" and parse_shoes("PROTEGE_POSTERIEURS") == "FERRE"
-    assert parse_shoes("DEFERRE_ANTERIEURS_PLAQUE_POSTERIEURS") == "DA"
-    assert parse_shoes("PROTEGE_ANTERIEURS") == "FERRE" and parse_shoes("PROTEGE_ANTERIEURS_POSTERIEURS") == "FERRE"
+    assert parse_shoes("DEFERRE_POSTERIEURS_PROTEGE_ANTERIEURS") == "DP_PA"         # déferré derrière + plaqué devant
+    assert parse_shoes("PROTEGE_ANTERIEURS_DEFERRE_POSTERIEURS") == "DP_PA"
+    assert parse_shoes("PROTEGE_ANTERIEURS_DEFERRRE_POSTERIEURS") == "DP_PA"        # forme réellement envoyée par le PMU (faute de frappe, 3 R)
+    assert parse_shoes("DEFERRE_ANTERIEURS_PROTEGE_POSTERIEURS") == "DA_PP" and parse_shoes("PROTEGE_POSTERIEURS") == "PP"
+    assert parse_shoes("DEFERRE_ANTERIEURS_PLAQUE_POSTERIEURS") == "DA_PP"
+    assert parse_shoes("PROTEGE_ANTERIEURS") == "PA" and parse_shoes("PROTEGE_ANTERIEURS_POSTERIEURS") == "P4"   # plaqué ≠ ferré
     assert parse_shoes(None) == "FERRE" and parse_shoes("SANS") == "FERRE"
     assert LABELS["shoe_d4"] == "déferré 4 pieds" and NEG_LABELS["shoe_d4"] == "pas déferré des 4 pieds"
 
@@ -832,7 +832,7 @@ def test_zeturf_shoes_icons():
     meta, runners, _ = zeturf.parse_race(html, "2026-12-14", 2, 1)
     sh = {r["name"]: r["shoes"] for r in runners}
     assert sh["MADONETTE"] == "D4" and sh["MIA CARA BOND"] == "DA" and sh["METALO DU RIF"] == "DP"
-    assert sh["MANAPANIS"] == "FERRE"                    # « Plaqué des 4 » = protégé, pas déferré (même règle que le PMU)
+    assert sh["MANAPANIS"] == "P4"                       # « Plaqué des 4 » : gardé tel quel, jamais « ferré »
     from bs4 import BeautifulSoup
     tr = BeautifulSoup('<tr><td><span class="deferres generic-inconnue"></span></td></tr>', "html.parser")
     assert zeturf.parse_shoes_zt(tr, True) is None       # icône inconnue : jamais « ferré » par défaut
@@ -845,7 +845,7 @@ def test_shoe_change_vs_previous_run(conn):
         conn.execute("INSERT INTO runners(race_id,num,horse_key,name,status,shoes) VALUES(?,1,'h','H','PARTANT',?)", (rid, sh))
     conn.commit()
     race = {"discipline": "ATTELE", "date": "2026-02-01"}
-    assert export._shoe_change(conn, race, {"horse_key": "h", "shoes": "D4"}) == {"from": "FERRE", "to": "D4", "kind": "DEFERRE"}
+    assert export._shoe_change(conn, race, {"horse_key": "h", "shoes": "D4"}) == {"from": "FERRE", "to": "D4", "kind": "DEFERRE", "exact": False}
     assert export._shoe_change(conn, race, {"horse_key": "h", "shoes": "FERRE"}) is None
     assert export._shoe_change(conn, {"discipline": "PLAT", "date": "2026-02-01"}, {"horse_key": "h", "shoes": "D4"}) is None
 
@@ -859,7 +859,7 @@ def test_synthese_sentences(conn):
     r = {"horse_key": "h", "num": 1, "jockey": "A. DUPONT", "trainer": "T", "name": "H"}
     d = {"shoe_change": {"from": "FERRE", "to": "D4", "kind": "DEFERRE"}, "odds_trend": "down"}
     text, tone = synthese.one(conn, race, r, d, [], None)
-    assert "Déferré des 4 alors qu'il était ferré à sa dernière course" in text and tone >= 0
+    assert "Déferré des 4 alors qu'il était ferré (ou plaqué) à sa dernière course" in text and tone >= 0   # ancienne lecture : prudence
     assert synthese.one(conn, race, r, {}, [], None)[0].startswith("Pas d'élément marquant")
     out = synthese.build(conn, race, [r], [{"num": 1, **d}])
     assert out[1]["text"] and isinstance(out[1]["tone"], int)
@@ -868,3 +868,36 @@ def test_synthese_sentences(conn):
 def test_monte_has_shoe_features():
     from turf.engine import feature_names, gbm_names
     assert "shoe_new" in feature_names("MONTE") and "shoe_new" not in gbm_names("MONTE") and "shoe_new" in gbm_names("ATTELE")
+
+
+
+def test_shoes_change_never_claims_false_change_on_old_rows():
+    from turf import shoes
+    # course précédente lue avant le plaqué (inexacte) : « FERRE » pouvait cacher un plaqué -> pas de faux changement
+    assert shoes.change("FERRE", False, "PA") is None
+    assert shoes.change("FERRE", True, "PA")["kind"] == "DEFERRE"            # lue exactement : ferré -> plaqué = allègement
+    c = shoes.change("D4", False, "PA")                                      # cas LADY D'ELFE : déferré des 4 -> plaqué des antérieurs
+    assert c["kind"] == "REFERRE" and c["to"] == "PA"
+    assert shoes.change("FERRE", False, "DP_PA")["kind"] == "DEFERRE"
+    assert shoes.change("DP", False, "DP_PA") is None                         # même partie « déferré » : rien d'affirmé
+    assert shoes.d4_level("D4") == 1 and shoes.d4_level("P4") == 0.5 and shoes.d4_level("PA") == 0 and shoes.d4_level("DA_PP") == 0.75
+
+
+def test_refresh_shoes_rereads_previous_race(conn, monkeypatch):
+    from turf.collect import pmu
+    conn.execute("INSERT INTO races(race_id,date,discipline,status) VALUES('20261201_R1_C1','2026-12-01','ATTELE','SETTLED')")
+    conn.execute("INSERT INTO races(race_id,date,discipline,status) VALUES('20261214_R3_C2','2026-12-14','ATTELE','SCHEDULED')")
+    conn.execute("INSERT INTO runners(race_id,num,horse_key,name,status,shoes) VALUES('20261201_R1_C1',8,'h','H','PARTANT','FERRE')")
+    conn.execute("INSERT INTO runners(race_id,num,horse_key,name,status,shoes,shoes_raw) VALUES('20261214_R3_C2',8,'h','H','PARTANT','PA','PROTEGE_ANTERIEURS')")
+    conn.commit()
+    calls = []
+    def fake(path):
+        calls.append(path)
+        return {"participants": [{"numPmu": 8, "deferre": "PROTEGE_ANTERIEURS_POSTERIEURS"}]}
+    monkeypatch.setattr(pmu, "get_json", fake)
+    out = pmu.refresh_shoes(conn, "2026-12-14")
+    assert calls == ["/programme/01122026/R1/C1/participants"] and out["shoes_corrected"] == 1
+    assert conn.execute("SELECT shoes, shoes_raw FROM runners WHERE race_id='20261201_R1_C1'").fetchone()[:] == ("P4", "PROTEGE_ANTERIEURS_POSTERIEURS")
+    assert pmu.refresh_shoes(conn, "2026-12-14")["shoes_reread_races"] == 0                       # déjà exacte : pas relue
+    race = {"discipline": "ATTELE", "date": "2026-12-14"}
+    assert export._shoe_change(conn, race, {"horse_key": "h", "shoes": "PA"})["kind"] == "REFERRE"  # plaqué 4 -> plaqué avant (exact)

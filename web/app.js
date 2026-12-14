@@ -151,6 +151,11 @@ const SHOES = {
   D4: ["shoe-d4", true, "D4", "Déferré des 4 pieds"],
   DA: ["shoe-da", true, "DA", "Antérieurs déferrés"],
   DP: ["shoe-dp", true, "DP", "Postérieurs déferrés"],
+  P4: ["shoe-p", true, "P4", "Plaqué des 4"],
+  PA: ["shoe-p", true, "PA", "Plaqué des antérieurs"],
+  PP: ["shoe-p", true, "PP", "Plaqué des postérieurs"],
+  DA_PP: ["shoe-da", true, "DA+PP", "Déferré des antérieurs, plaqué des postérieurs"],
+  DP_PA: ["shoe-dp", true, "DP+PA", "Déferré des postérieurs, plaqué des antérieurs"],
   FERRE: ["shoe-f", false, "", "Ferré"]
 };
 function equipBadges(x, disc) {
@@ -165,12 +170,14 @@ function equipBadges(x, disc) {
 }
 const synHtml = x => x.synthese && x.synthese.text
   ? `<div class="syn ${x.synthese.tone > 0 ? "pos" : x.synthese.tone < 0 ? "neg" : ""}">💬 ${esc(x.synthese.text)}</div>` : "";
-const SHOE_LBL = {FERRE: "ferré", D4: "déferré 4", DA: "déferré avant", DP: "déferré arrière"};
+const SHOE_LBL = {FERRE: "ferré", D4: "déferré 4", DA: "déferré avant", DP: "déferré arrière", P4: "plaqué 4", PA: "plaqué avant",
+  PP: "plaqué arrière", DA_PP: "déferré avant + plaqué arrière", DP_PA: "déferré arrière + plaqué avant"};
 const shoeChange = x => {
   const c = x.shoe_change;
   if (!c) return "";
   const cls = c.kind === "DEFERRE" ? "chg-d" : c.kind === "REFERRE" ? "chg-f" : "chg-m";
-  return `<span class="badge chg ${cls}" title="Ferrure différente de la course précédente">🔄 ${SHOE_LBL[c.from] || esc(c.from)} → ${SHOE_LBL[c.to] || esc(c.to)}</span>`;
+  const from = c.from === "FERRE" && c.exact === false ? "ferré/plaqué" : (SHOE_LBL[c.from] || esc(c.from));
+  return `<span class="badge chg ${cls}" title="Ferrure différente de la course précédente">🔄 ${from} → ${SHOE_LBL[c.to] || esc(c.to)}</span>`;
 };
 const trainerRuns = x => {
   const c = x.trainer_ctx, st = c && c.stats;

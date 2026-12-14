@@ -15,14 +15,24 @@ def trot_features(ctx, r, f):
 
 
 def shoe_features(ctx, r, f):
-    """Ferrure : 1er déferrage (ferré à la dernière course connue, déferré aujourd'hui) et déferré des 4. Commun à l'attelé et au monté."""
+    """Ferrure (commun attelé / monté) :
+    shoe_new = 1er allègement : 1 s'il était ferré à sa dernière course et qu'il est déferré aujourd'hui ; 0,5 s'il passe de ferré
+               à seulement plaqué (connu uniquement quand la course précédente a été lue avec le plaqué) ;
+    shoe_d4  = déferré des 4 (1) ; 4 pieds allégés avec du plaqué = demi-effet (0,75 / 0,5) ; sinon 0."""
+    from ..shoes import d_part, d4_level
     race = ctx["race"]
-    last = ctx["last_shoes"](r["horse_key"])
+    last, exact = ctx["last_shoes"](r["horse_key"])
     sh = r.get("shoes")
     if sh is None and race.get("source") == "ZETURF":
         sh, inferred = last, True              # ferrure inconnue (ZEturf) : reprise de la dernière ferrure CONNUE, jamais « ferré » par défaut
     else:
         sh, inferred = sh or "FERRE", False
-    # « 1er déferrage » n'est affirmé que sur une ferrure réellement lue ; inférée ou inconnue -> pas d'information
-    f["shoe_new"] = None if (inferred or not last) else (1.0 if (last == "FERRE" and sh != "FERRE") else 0.0)
-    f["shoe_d4"] = None if sh is None else (1.0 if sh == "D4" else 0.0)
+    if inferred or not last:
+        f["shoe_new"] = None
+    elif d_part(last) == "FERRE" and d_part(sh) != "FERRE":
+        f["shoe_new"] = 1.0
+    elif exact and last == "FERRE" and sh != "FERRE":
+        f["shoe_new"] = 0.5
+    else:
+        f["shoe_new"] = 0.0
+    f["shoe_d4"] = None if sh is None else d4_level(sh)

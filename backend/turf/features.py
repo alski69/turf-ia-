@@ -195,6 +195,24 @@ def standardize(raw: dict, feature_names):
     return z, q
 
 
+MAX_ABSENCE_DAYS = 90      # un cheval absent depuis plus de 90 jours est retiré du pronostic
+
+
+def long_absent(conn, race, runners, limit=MAX_ABSENCE_DAYS):
+    """{num: jours depuis la dernière course} des partants absents depuis PLUS de `limit` jours.
+    Un inédit (aucune course connue) n'est pas concerné : il n'a pas « cessé de courir »."""
+    hist = _history(conn, [r["horse_key"] for r in runners], race["date"])
+    d0 = date.fromisoformat(race["date"])
+    out = {}
+    for r in runners:
+        h = hist.get(r["horse_key"])
+        if h:
+            d = (d0 - date.fromisoformat(h[0]["date"])).days
+            if d > limit:
+                out[r["num"]] = d
+    return out
+
+
 def race_inputs(conn, race_id):
     race = rows(conn, "SELECT * FROM races WHERE race_id=?", (race_id,))[0]
     runners = rows(conn, "SELECT * FROM runners WHERE race_id=? AND status='PARTANT' ORDER BY num", (race_id,))

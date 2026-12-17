@@ -81,7 +81,7 @@ def cross_compare(conn, race, rrows, ref_num, challengers):
     if ref_num not in by_num:
         return {}
     keys = {r["horse_key"] for r in rrows}
-    races, results = L._load_network(conn, list(keys), disc, race["date"])
+    races, results = L._load_network(conn, list(keys), disc, race["date"], L.line_hippo(race))
     rel = _rel_table(results, races, keys, trot)
     names = {}
     for rs in results.values():

@@ -42,13 +42,18 @@ def _days(a: str, b: str) -> int:
     return (date.fromisoformat(a) - date.fromisoformat(b)).days
 
 
-def _load_network(conn, keys, disc, before):
+def line_hippo(race):
+    """Plat : les lignes (directes ET indirectes) ne se font que sur les courses courues au MÊME hippodrome qu'aujourd'hui."""
+    return race.get("hippodrome") if race.get("discipline") == "PLAT" else None
+
+
+def _load_network(conn, keys, disc, before, hippo=None):
     since = (date.fromisoformat(before) - timedelta(days=LOOKBACK_DAYS)).isoformat()
     ph = ",".join("?" * len(keys))
     ids = [r[0] for r in conn.execute(
         f"""SELECT DISTINCT r.hist_id FROM hist_results r JOIN hist_races h USING(hist_id)
-            WHERE r.horse_key IN ({ph}) AND h.date<? AND h.date>=? AND h.discipline=? AND COALESCE(h.mixed,0)=0""",
-        [*keys, before, since, disc])]
+            WHERE r.horse_key IN ({ph}) AND h.date<? AND h.date>=? AND h.discipline=? AND COALESCE(h.mixed,0)=0""" + (" AND UPPER(h.hippodrome)=UPPER(?)" if hippo else ""),
+        [*keys, before, since, disc] + ([hippo] if hippo else []))]
     races, results = {}, defaultdict(list)
     for i in range(0, len(ids), 400):
         chunk = ids[i:i + 400]
@@ -93,7 +98,7 @@ def compute_lines(conn, race: dict, runners: list[dict]) -> dict:
              "meetings": [], "with_history": []}
     if len(keys) < 2:
         return empty
-    races, results = _load_network(conn, keys, disc, race["date"])
+    races, results = _load_network(conn, keys, disc, race["date"], line_hippo(race))
     if not races:
         return empty
 

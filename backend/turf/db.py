@@ -1,4 +1,4 @@
-import sqlite3, pathlib
+import sqlite3, pathlib, re, unicodedata
 from . import config
 
 SCHEMA = pathlib.Path(__file__).with_name("schema.sql")
@@ -161,3 +161,24 @@ def get_state(conn, disc, key, default=None):
 def set_state(conn, disc, key, value):
     import json
     conn.execute("INSERT OR REPLACE INTO model_state VALUES(?,?,?)", (disc, key, json.dumps(value)))
+
+
+_HIPPO_PREFIX = re.compile(r"^(PARIS|GB|IRE|USA|ARG|URU|HK|BRA|AUS|JPN|UAE)-")
+
+
+def hippo_key(name):
+    """Clé d'un hippodrome : la même piste écrite de plusieurs façons (« PARIS-VINCENNES »/« VINCENNES », « GB-ASCOT »/« ASCOT »,
+    « AGON-COUTAINVILLE »/« AGON COUTAINVILLE ») donne la même clé."""
+    s = unicodedata.normalize("NFD", name or "").encode("ascii", "ignore").decode().upper().strip()
+    return re.sub(r"[^A-Z0-9]", "", _HIPPO_PREFIX.sub("", s))
+
+
+def hippo_variants(conn, name):
+    """Toutes les graphies de `name` présentes dans nos tables (courses du jour et historique)."""
+    k = hippo_key(name)
+    if not k:
+        return [name] if name else []
+    out = {name}
+    for t in ("hist_races", "races"):
+        out |= {r[0] for r in conn.execute(f"SELECT DISTINCT hippodrome FROM {t}") if r[0] and hippo_key(r[0]) == k}
+    return sorted(out)

@@ -6,7 +6,7 @@ from . import db
 from .disciplines import SPECS
 from .engine import feature_names, get_weights, get_T, softmax, DEFAULT_T
 
-PODIUM_W = (1.0, 0.0, 0.0)   # poids des places 1, 2, 3 dans l'apprentissage (le gagnant reste le signal principal)
+PODIUM_W = (1.0, 0.0, 0.0)   # poids des places 1, 2, 3 : SEUL LE GAGNANT apprend (les 2e et 3e valent 0, décision antérieure non remise en cause)
 LR = 0.04          # pas d'apprentissage des poids
 L2 = 0.15          # rappel vers les poids experts (évite la dérive)
 EXCUSED = {"MALCHANCE", "FAUTE_ALLURE", "CHUTE", "INCIDENT_COURSE"}   # incidents non informatifs sur la valeur du cheval

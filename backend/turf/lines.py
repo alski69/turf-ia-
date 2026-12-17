@@ -20,6 +20,7 @@ import math
 from collections import defaultdict
 from datetime import date, timedelta
 import numpy as np
+from . import db
 
 YIELD_S_PER_KM_PER_100M = 0.12   # perte de vitesse (s/km) par 100 m de distance en plus
 HALF_LIFE_DAYS = 150.0
@@ -50,10 +51,11 @@ def line_hippo(race):
 def _load_network(conn, keys, disc, before, hippo=None):
     since = (date.fromisoformat(before) - timedelta(days=LOOKBACK_DAYS)).isoformat()
     ph = ",".join("?" * len(keys))
+    hv = db.hippo_variants(conn, hippo) if hippo else []
     ids = [r[0] for r in conn.execute(
         f"""SELECT DISTINCT r.hist_id FROM hist_results r JOIN hist_races h USING(hist_id)
-            WHERE r.horse_key IN ({ph}) AND h.date<? AND h.date>=? AND h.discipline=? AND COALESCE(h.mixed,0)=0""" + (" AND UPPER(h.hippodrome)=UPPER(?)" if hippo else ""),
-        [*keys, before, since, disc] + ([hippo] if hippo else []))]
+            WHERE r.horse_key IN ({ph}) AND h.date<? AND h.date>=? AND h.discipline=? AND COALESCE(h.mixed,0)=0""" + (f" AND h.hippodrome IN ({','.join('?' * len(hv))})" if hippo else ""),
+        [*keys, before, since, disc] + (hv if hippo else []))]
     races, results = {}, defaultdict(list)
     for i in range(0, len(ids), 400):
         chunk = ids[i:i + 400]

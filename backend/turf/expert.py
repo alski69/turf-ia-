@@ -18,6 +18,7 @@ from __future__ import annotations
 import math
 from datetime import date, timedelta
 
+from . import db
 from .features import _history, _shrunk
 from .lines import HALF_LIFE_DAYS
 
@@ -64,9 +65,9 @@ def references(hist, race):
     disc, D, hip, tt = race["discipline"], race.get("distance") or 0, race.get("hippodrome"), race.get("track_type")
     dist = [h for h in hist if h.get("discipline") == disc and D and h.get("distance") and abs(h["distance"] - D) <= DIST_TOL]
     same = [h for h in dist if not tt or not h.get("track_type") or h["track_type"] == tt]
-    track = [h for h in same if h.get("hippodrome") == hip]
-    vinc = [h for h in same if disc == "ATTELE" and "VINCENNES" in (h.get("hippodrome") or "").upper() and h.get("hippodrome") != hip]
-    equiv = [h for h in same if h.get("hippodrome") != hip and h not in vinc]
+    track = [h for h in same if db.hippo_key(h.get("hippodrome")) == db.hippo_key(hip)]
+    vinc = [h for h in same if disc == "ATTELE" and "VINCENNES" in (h.get("hippodrome") or "").upper() and db.hippo_key(h.get("hippodrome")) != db.hippo_key(hip)]
+    equiv = [h for h in same if db.hippo_key(h.get("hippodrome")) != db.hippo_key(hip) and h not in vinc]
     ok = lambda h: h.get("code", "OK") == "OK" and h.get("place")
     summ = lambda L: {"n": len(L), "top3": sum(1 for h in L if ok(h) and h["place"] <= 3), "wins": sum(1 for h in L if ok(h) and h["place"] == 1),
                       "best": min((h["place"] for h in L if ok(h)), default=None),

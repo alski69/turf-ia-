@@ -358,7 +358,7 @@ async function detailImpl(id) {
   app.innerHTML = `<button class="back" id="back">← Retour</button>
     <div class="card"><div class="big">${esc(r.name || id)}</div>
       <div class="mut">${esc(r.hippodrome)} · ${dist(r.distance)} · ${LABEL[r.discipline] || ""} · ${esc(r.going || "")} ${r.start_mode && r.start_mode !== "NA" ? "· " + esc(r.start_mode.toLowerCase()) : ""}</div>
-      <div class="mut">Départ ${hhmm(r.start_ts)} · Modèle ${esc(r.model && r.model.version)} · mélange GBM ${Math.round(((r.model && r.model.gbm_alpha) || 0) * 100)}%</div>
+      <div class="mut">Départ ${hhmm(r.start_ts)} · Modèle ${esc(r.model && r.model.version)} · ${esc((r.model && r.model.mode) || "")} (GBM ${Math.round(((r.model && r.model.gbm_alpha) || 0) * 100)}%)</div>
       ${oddsState(r)}
       ${r.discipline === "PLAT" ? `<div class="mut">Lignes (plat) : uniquement les courses courues à ${esc(r.hippodrome)}.</div>` : ""}
       ${(r.excluded || []).length ? `<div class="mut">Écartés du pronostic (pas courus depuis plus de 90 jours) : ${r.excluded.map(x => `n°${x.num} ${esc(x.name)} (${x.days} j)`).join(", ")}</div>` : ""}

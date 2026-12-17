@@ -1015,3 +1015,11 @@ def test_backfill_shoes_all_old_trot_races(conn, monkeypatch):
     assert seen == ["/programme/02112026/R2/C3/participants", "/programme/01112026/R1/C1/participants"]   # plus récentes d'abord
     assert {r[0] for r in conn.execute("SELECT shoes FROM runners WHERE race_id<>'20261102_R3_C1'")} == {"PA"}
     assert pmu.backfill_shoes(conn, "2026-12-14")["backfill_races"] == 0                                # rien à refaire
+
+
+def test_hippo_key_unifies_spellings():
+    from turf import db
+    assert db.hippo_key("PARIS-VINCENNES") == db.hippo_key("VINCENNES")
+    assert db.hippo_key("GB-ASCOT") == db.hippo_key("ASCOT")
+    assert db.hippo_key("AGON-COUTAINVILLE") == db.hippo_key("AGON COUTAINVILLE")
+    assert db.hippo_key("LONGCHAMP") != db.hippo_key("CHANTILLY")

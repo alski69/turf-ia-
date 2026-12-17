@@ -16,7 +16,6 @@ def dataset(conn, disc, limit=6000):
     names, X, y, grp, Z = feature_names(disc), [], [], [], []
     for rid in ids:
         race, runners = race_inputs(conn, rid)
-        runners = [r for r in runners if r.get("finish_pos") or r.get("finish_code") not in (None, "OK") or True]
         if len(runners) < 5 or not any(r["finish_pos"] == 1 for r in runners):
             continue
         for r in runners:

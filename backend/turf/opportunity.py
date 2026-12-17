@@ -24,7 +24,7 @@ from __future__ import annotations
 from collections import defaultdict
 from datetime import date, timedelta
 
-from . import shoes, lines as L
+from . import db, shoes, lines as L
 from . import music as mu
 from .config import going_score
 from .db import rows
@@ -211,11 +211,11 @@ def race_profile(conn, race, rrows):
     for r in rrows:
         h = [x for x in hist.get(r["horse_key"], []) if x.get("discipline") == disc]
         dfit = _apt(h, lambda x: D and x.get("distance") and abs(x["distance"] - D) <= 200)
-        tfit = _apt(h, lambda x: x.get("hippodrome") == race.get("hippodrome"))
+        tfit = _apt(h, lambda x: db.hippo_key(x.get("hippodrome")) == db.hippo_key(race.get("hippodrome")))
         gfit = None
         if disc not in TROT and gs is not None:
             gfit = _apt(h, lambda x: going_score(x.get("going")) is not None and abs(going_score(x.get("going")) - gs) <= 0.25)
-        same = [x for x in h if x.get("hippodrome") == race.get("hippodrome") and D and x.get("distance") and abs(x["distance"] - D) <= 100]
+        same = [x for x in h if db.hippo_key(x.get("hippodrome")) == db.hippo_key(race.get("hippodrome")) and D and x.get("distance") and abs(x["distance"] - D) <= 100]
         vals = [v for v in (dfit, tfit, gfit) if v is not None]
         fit = sum(vals) / len(vals) if vals else None
         fits[str(r["num"])] = {"fit": None if fit is None else round(fit, 3),

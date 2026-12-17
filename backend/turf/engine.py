@@ -165,5 +165,5 @@ def analyse_race(conn, race_id, store=True, use_gbm=True, mask_odds=False):
         keep = [d["num"] for d in out]                       # devenu non-partant depuis le dernier calcul : retiré du pronostic gardé
         conn.execute(f"DELETE FROM predictions WHERE race_id=? AND num NOT IN ({','.join('?' * len(keep))})", [race_id, *keep])
         conn.commit()
-    return {"race": race, "runners": out, "lines": lines["direct"][:40], "line_data": lines, "excluded": excluded, "model": {"version": version, "gbm_alpha": alpha, "market_alpha": m_alpha,
+    return {"race": race, "runners": out, "lines": lines["direct"][:40], "line_data": lines, "excluded": excluded, "model": {"version": version, "mode": "heuristique + GBM" if alpha > 0 else "heuristique seule", "gbm_alpha": alpha, "market_alpha": m_alpha,
             "temperature": T}}

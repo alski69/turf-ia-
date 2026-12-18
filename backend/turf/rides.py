@@ -24,7 +24,7 @@ CREATE TABLE IF NOT EXISTS rides_races(
   date TEXT NOT NULL, reunion INTEGER NOT NULL, course INTEGER NOT NULL, hippodrome TEXT, discipline TEXT, distance INTEGER,
   name TEXT, statut TEXT, n_declares INTEGER, n_partants INTEGER, n_places INTEGER,
   PRIMARY KEY(date, reunion, course));
-CREATE TABLE IF NOT EXISTS rides_days(date TEXT PRIMARY KEY, courses INTEGER, rides INTEGER, errors INTEGER, collected_at TEXT);
+CREATE TABLE IF NOT EXISTS rides_days(date TEXT PRIMARY KEY, courses INTEGER, rides INTEGER, errors INTEGER, collected_at TEXT, attempts INTEGER DEFAULT 0);
 CREATE INDEX IF NOT EXISTS ix_rides_jockey ON rides(jockey, date);
 CREATE INDEX IF NOT EXISTS ix_rides_trainer ON rides(trainer, date);
 CREATE INDEX IF NOT EXISTS ix_rides_horse ON rides(horse_key, date);
@@ -72,10 +72,29 @@ def collect_day(conn, date_iso, pmu=None, workers=4):
                               x["horse_key"], x["name"], x.get("jockey"), x.get("trainer"), x["status"], x["finish_pos"],
                               x["finish_code"], len(partants)))
                 n_rides += 1
-    conn.execute("INSERT OR REPLACE INTO rides_days VALUES(?,?,?,?,?)",
-                 (date_iso, len(races), n_rides, n_err, dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")))
-    conn.commit()
+    _mark_day(conn, date_iso, len(races), n_rides, n_err)
     return len(races), n_rides, n_err
+
+
+def _mark_day(conn, date_iso, courses, rides, errors):
+    prev = conn.execute("SELECT attempts FROM rides_days WHERE date=?", (date_iso,)).fetchone()
+    conn.execute("INSERT OR REPLACE INTO rides_days(date,courses,rides,errors,collected_at,attempts) VALUES(?,?,?,?,?,?)",
+                 (date_iso, courses, rides, errors, dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"), (prev[0] or 0) + 1 if prev else 1))
+    conn.commit()
+
+
+MAX_ATTEMPTS = 3          # un jour qui échoue (réponse vide du PMU…) est retenté, puis abandonné : il ne bloque jamais la collecte
+
+
+def _pending(conn, end, days):
+    state = {r[0]: (r[1], r[2]) for r in conn.execute("SELECT date, errors, attempts FROM rides_days")}
+    out = []
+    for i in range(days):
+        d = (end - dt.timedelta(days=i)).isoformat()
+        e = state.get(d)
+        if e is None or (e[0] > 0 and (e[1] or 0) < MAX_ATTEMPTS):
+            out.append(d)
+    return out
 
 
 def run(conn, end_date, days, minutes, pmu=None):
@@ -83,13 +102,13 @@ def run(conn, end_date, days, minutes, pmu=None):
     (les jours déjà collectés sans erreur sont sautés). Retourne le nombre de jours restants à collecter."""
     t0 = time.time()
     end = dt.date.fromisoformat(end_date)
-    todo = [(end - dt.timedelta(days=i)).isoformat() for i in range(days)]
-    done = {r[0] for r in conn.execute("SELECT date FROM rides_days WHERE errors=0")}
-    todo = [d for d in todo if d not in done]
-    for d in todo:
+    for d in _pending(conn, end, days):
         if time.time() - t0 > minutes * 60:
             break
-        res = collect_day(conn, d, pmu=pmu)
-        log.info("rides %s : %s courses, %s lignes, %s erreurs", d, *res)
-    done = {r[0] for r in conn.execute("SELECT date FROM rides_days WHERE errors=0")}
-    return sum(1 for i in range(days) if (end - dt.timedelta(days=i)).isoformat() not in done)
+        try:
+            res = collect_day(conn, d, pmu=pmu)
+            log.info("rides %s : %s courses, %s lignes, %s erreurs", d, *res)
+        except Exception as e:                                      # jour entier en erreur : noté, la collecte continue
+            log.warning("rides %s : jour en erreur : %s", d, e)
+            _mark_day(conn, d, 0, 0, 1)
+    return len(_pending(conn, end, days))

@@ -1067,3 +1067,23 @@ def test_rides_collect_day_keeps_every_status(tmp_path):
     assert c.execute("SELECT MAX(n_partants) FROM rides").fetchone()[0] == 4
     left = rides.run(c, "2023-05-02", 1, 1, pmu=FakePMU)
     assert left == 0
+
+
+def test_rides_run_survives_a_failing_day_and_gives_up(tmp_path):
+    from turf import rides
+
+    class BadPMU:
+        @staticmethod
+        def _ddmmyyyy(d):
+            return d
+
+        @staticmethod
+        def get_json(path):
+            raise ValueError("réponse vide")
+
+    c = rides.connect(tmp_path / "r.sqlite")
+    left = 1
+    for _ in range(3):
+        left = rides.run(c, "2023-05-02", 1, 1, pmu=BadPMU)
+    assert left == 0                                                     # abandonné après 3 tentatives, la boucle ne tourne pas à l'infini
+    assert c.execute("SELECT errors, attempts FROM rides_days").fetchone()[:] == (1, 3)

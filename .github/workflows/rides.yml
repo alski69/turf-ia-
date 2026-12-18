@@ -33,6 +33,7 @@ jobs:
           python -m turf.cli ridehist --days "${{ github.event.inputs.days }}" --minutes "${{ github.event.inputs.minutes }}"
           cp data/rides_left.txt "$GITHUB_WORKSPACE/data/rides_left.txt"
       - name: Sauvegarder (1 seul commit orphelin)
+        if: always() && hashFiles('data/rides.sqlite') != ''
         run: |
           python - <<'PY'
           import sqlite3; c=sqlite3.connect("data/rides.sqlite"); c.execute("PRAGMA wal_checkpoint(TRUNCATE)"); c.close()
@@ -42,6 +43,7 @@ jobs:
           git worktree add --detach /tmp/dw && cd /tmp/dw && git checkout --orphan rides-data && git rm -rf . -q
           cp "$GITHUB_WORKSPACE"/data/rides.sqlite.gz . && git add -A && git commit -qm "rides $(date -u +%F-%H%M)" && git push -f origin rides-data
       - name: Relancer s'il reste des jours
+        if: always() && hashFiles('data/rides_left.txt') != ''
         env: {GH_TOKEN: "${{ github.token }}"}
         run: |
           LEFT=$(cat data/rides_left.txt); echo "jours restants : $LEFT"

@@ -361,7 +361,7 @@ async function detailImpl(id) {
       <div class="mut">Départ ${hhmm(r.start_ts)} · Modèle ${esc(r.model && r.model.version)} · ${esc((r.model && r.model.mode) || "")} (GBM ${Math.round(((r.model && r.model.gbm_alpha) || 0) * 100)}%)</div>
       ${oddsState(r)}
       ${r.discipline === "PLAT" ? `<div class="mut">Lignes (plat) : uniquement les courses courues à ${esc(r.hippodrome)}.</div>` : ""}
-      ${(r.excluded || []).length ? `<div class="mut">Écartés du pronostic (pas courus depuis plus de 90 jours) : ${r.excluded.map(x => `n°${x.num} ${esc(x.name)} (${x.days} j)`).join(", ")}</div>` : ""}
+      ${(r.long_absent || []).length ? `<div class="mut">⚠️ Longue absence (plus de 90 jours), classés normalement : ${r.long_absent.map(x => `n°${x.num} ${esc(x.name)} (${x.days} j)`).join(", ")}</div>` : ""}
       <div class="mut">Touchez un cheval pour voir sa musique, son entraîneur et ses lignes.</div></div>` + (expertBlock(r, true) ? `<div class="card">${expertBlock(r, true)}</div>` : "") + (oppBlock(r, true) ? `<div class="card">${oppBlock(r, true)}</div>` : "") + (outsiderBlock(r) ? `<div class="card">${outsiderBlock(r)}</div>` : "") +
     runners.map(x => `<div class="card runner" data-num="${x.num}" role="button" tabindex="0">
       <div class="row"><span class="num">${x.num}</span><b class="sp">${esc(x.name)}</b> ${shoeMini(x, r.discipline)}

@@ -32,3 +32,12 @@ Rejeu chronologique (poids appris sur le passé, podium 1/0,5/0,25), mêmes cour
 - Podium dans notre top 3 : plat 45,9 → 45,1 ; attelé 44,0 → 43,6 ; obstacle 46,6 → 44,4 ; monté 45,6 → 46,0.
 - Aucun gain démontré (les écarts sont dans le bruit), léger recul en plat/attelé/obstacle ; la log-loss n'est pas comparable (le vainqueur écarté n'a plus de probabilité).
 - Chevaux > 90 j : ils placent moins que le hasard (attelé 15,7 % vs 24,4 % attendu ; plat 27,7 % vs 31,2 %) mais gagnent à peu près ce que le modèle leur donne (attelé 5,5 % vs 6,3 %).
+
+## Règle des 90 jours — retirée (décision : plus d'exclusion automatique)
+Les chevaux absents depuis plus de 90 jours restent dans le classement, sans malus ; un avertissement visible les signale (information seulement).
+Étude des approches (validation chronologique par semaines, mêmes courses ; gain = log-loss du gagnant vs « sans règle », IC 95 %) :
+- Exclusion (ancienne règle) : n°1 et top 3 sans gain ; 79 gagnants écartés en plat (sur 814 courses), 38 en attelé (689), 14 en obstacle (108), 1 en monté (84). Sa log-loss n'est pas comparable (le vainqueur écarté n'a plus de probabilité).
+- Malus progressif (seuils 60/90/120/180 j, forme « pas » ou « log », coefficient appris sur le passé uniquement) : coefficient négatif et STABLE d'une semaine à l'autre en plat (−0,11 à −0,18) et attelé (−0,28 à −0,43) ; mais gains minuscules : plat +0,001 à +0,003 (meilleur : log/60 j, +0,0027 [+0,0001 ; +0,0052]), attelé +0,000 à +0,003 (IC contenant 0 pour le gagnant ; podium +0,003 [+0,001 ; +0,005] pour « pas 90 j »). Monté/obstacle : signe instable, échantillons trop petits.
+- Contextuel (âge ≤ 3 ans, ≤ 5 courses, forme) : l'absence pénalise moins les 3 ans et les chevaux de ≤ 5 courses (coefficients stables), mais les métriques sont contradictoires (plat : log-loss +0,005 mais n°1 gagnant −1,2 pt, significatif).
+- Verdict : aucune approche n'améliore de façon nette et reproductible toutes les métriques → AUCUN malus déployé. Piste à revalider sur les prochaines périodes : malus progressif en plat/attelé.
+- Infos de préparation (qualifications, engagements, retour d'entraînement) : non disponibles dans nos données.

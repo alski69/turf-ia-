@@ -120,8 +120,8 @@ def export_day(conn, date_iso, out=None, predict=True, main=True):
         actual = {x["num"]: x["finish_pos"] for x in db.rows(conn, "SELECT num, finish_pos FROM runners WHERE race_id=?", (rid,))}
         pm = {x["num"]: x["tags"] for x in db.rows(conn, "SELECT num, tags FROM post_mortem WHERE race_id=?", (rid,))}
         _, all_rows = race_inputs(conn, rid)
-        excl = res.get("excluded") or {}
-        rrows = [x for x in all_rows if x["num"] not in excl]          # chevaux absents depuis plus de 90 jours : hors pronostic
+        absent = res.get("long_absent") or {}
+        rrows = all_rows
         info = {x["num"]: x for x in rrows}
         trainers = trainer_context(conn, race, rrows)
         names = {x["num"]: x["name"] for x in rrows}
@@ -178,7 +178,7 @@ def export_day(conn, date_iso, out=None, predict=True, main=True):
                                     "track_type", "going", "corde", "start_mode", "prize", "start_ts", "status", "source")}
         meta["weather"] = json.loads(race["weather_json"]) if race.get("weather_json") else None
         lines_by_horse = {str(n): horse_lines(n, line_data, names) for n in names}      # détail ; absent de la vue liste
-        meta["excluded"] = [{"num": x["num"], "name": x["name"], "days": excl[x["num"]]} for x in all_rows if x["num"] in excl]
+        meta["long_absent"] = [{"num": x["num"], "name": x["name"], "days": absent[x["num"]]} for x in all_rows if x["num"] in absent]
         meta["favorite"] = fav
         meta["odds_count"] = len(priced)
         meta["odds_at"] = race.get("odds_at")                    # heure (UTC) du dernier relevé des cotes : « cotes de 11:44 »

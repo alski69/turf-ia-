@@ -93,11 +93,7 @@ def analyse_race(conn, race_id, store=True, use_gbm=True, mask_odds=False):
     disc = race["discipline"]
     if len(runners) < 3:
         return None
-    excluded = long_absent(conn, race, runners)          # absents depuis plus de 90 jours : retirés du pronostic
-    if excluded and len(runners) - len(excluded) >= 3:
-        runners = [r for r in runners if r["num"] not in excluded]
-    else:
-        excluded = {}
+    absent = long_absent(conn, race, runners)            # information seulement : plus aucune exclusion (voir CHANGELOG_MOTEUR.md)
     raw, lines = build_raw(conn, race, runners)
     names = feature_names(disc)
     z, quality = standardize(raw, names)
@@ -165,5 +161,5 @@ def analyse_race(conn, race_id, store=True, use_gbm=True, mask_odds=False):
         keep = [d["num"] for d in out]                       # devenu non-partant depuis le dernier calcul : retiré du pronostic gardé
         conn.execute(f"DELETE FROM predictions WHERE race_id=? AND num NOT IN ({','.join('?' * len(keep))})", [race_id, *keep])
         conn.commit()
-    return {"race": race, "runners": out, "lines": lines["direct"][:40], "line_data": lines, "excluded": excluded, "model": {"version": version, "mode": "heuristique + GBM" if alpha > 0 else "heuristique seule", "gbm_alpha": alpha, "market_alpha": m_alpha,
+    return {"race": race, "runners": out, "lines": lines["direct"][:40], "line_data": lines, "long_absent": absent, "model": {"version": version, "mode": "heuristique + GBM" if alpha > 0 else "heuristique seule", "gbm_alpha": alpha, "market_alpha": m_alpha,
             "temperature": T}}

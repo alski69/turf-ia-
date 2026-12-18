@@ -1031,3 +1031,39 @@ def test_sentinel_and_absurd_rk_are_ignored():
     assert db.sane_rk(568.8) is None and db.sane_rk(148.8) is None and db.sane_rk(22.1) is None
     assert db.sane_rk(74.3) == 74.3
     assert pmu._rk_seconds(568800) is None and pmu._rk_seconds(74300) == 74.3
+
+
+def test_rides_collect_day_keeps_every_status(tmp_path):
+    from turf import rides
+    from turf.collect import pmu
+
+    prog = {"programme": {"reunions": [{"numOfficiel": 1, "hippodrome": {"libelleCourt": "Vincennes"}, "courses": [
+        {"numOrdre": 1, "discipline": "ATTELE", "distance": 2100, "libelle": "PRIX TEST", "nombreDeclaresPartants": 4}]}]}}
+    parts = {"participants": [
+        {"nom": "ALPHA", "numPmu": 1, "driver": "J1", "entraineur": "T1", "ordreArrivee": 1},
+        {"nom": "BETA", "numPmu": 2, "driver": "J2", "entraineur": "T2", "ordreArrivee": 2},
+        {"nom": "GAMMA", "numPmu": 3, "driver": "J3", "entraineur": "T3", "incident": "DISQUALIFIE_ALLURE"},
+        {"nom": "DELTA", "numPmu": 4, "driver": "J4", "entraineur": "T4", "statut": "NON_PARTANT"},
+        {"nom": "EPSILON", "numPmu": 5, "driver": "J5", "entraineur": "T5"}]}
+
+    class FakePMU:
+        _ddmmyyyy = staticmethod(pmu._ddmmyyyy)
+        parse_programme = staticmethod(pmu.parse_programme)
+        parse_participants = staticmethod(pmu.parse_participants)
+
+        @staticmethod
+        def get_json(path):
+            return parts if path.endswith("/participants") else prog
+
+    c = rides.connect(tmp_path / "r.sqlite")
+    nc, nr, ne = rides.collect_day(c, "2023-05-02", pmu=FakePMU)
+    assert (nc, nr, ne) == (1, 5, 0)
+    st = {r["name"]: (r["status"], r["place"], r["code"]) for r in c.execute("SELECT * FROM rides")}
+    assert st["ALPHA"] == ("PARTANT", 1, "OK") and st["BETA"][1] == 2
+    assert st["GAMMA"][0] == "PARTANT" and st["GAMMA"][1] is None and st["GAMMA"][2] == "DQ"
+    assert st["DELTA"][0] == "NON_PARTANT"
+    assert st["EPSILON"] == ("PARTANT", None, "OK")                       # non classé
+    assert c.execute("SELECT n_partants, n_places FROM rides_races").fetchone()[:] == (4, 2)
+    assert c.execute("SELECT MAX(n_partants) FROM rides").fetchone()[0] == 4
+    left = rides.run(c, "2023-05-02", 1, 1, pmu=FakePMU)
+    assert left == 0

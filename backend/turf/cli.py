@@ -15,7 +15,7 @@ def target_day():
 
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="turf")
-    ap.add_argument("cmd", choices=["collect", "predict", "results", "train", "export", "daily", "nightly", "evening", "morning", "odds", "zebackfill", "ztlines", "diag", "backtest", "reshoe", "backfill", "replay", "repair", "fixhist", "rehist", "pmuhist", "demo"])
+    ap.add_argument("cmd", choices=["collect", "predict", "results", "train", "export", "daily", "nightly", "evening", "morning", "odds", "zebackfill", "ztlines", "diag", "backtest", "reshoe", "backfill", "replay", "repair", "fixhist", "rehist", "pmuhist", "ridehist", "demo"])
     ap.add_argument("--date", default=None)
     ap.add_argument("--days", type=int, default=30)
     ap.add_argument("--no-history", action="store_true")
@@ -112,6 +112,14 @@ def main(argv=None):
             print(d, r)
         pub = target_day()                       # le site est redéployé à chaque exécution : on republie le jour courant
         print({"date": pub, "races_exported": export.publish_day(conn, pub, predict=False)}); export.export_stats(conn)
+    elif a.cmd == "ridehist":                    # collecte historique PMU (jockey/entraîneur/résultat) dans la base SÉPARÉE rides.sqlite
+        from . import rides
+        rc = rides.connect()
+        end = a.date or (dt.date.fromisoformat(TODAY()) - dt.timedelta(days=1)).isoformat()
+        left = rides.run(rc, end, a.days, a.minutes)
+        n = rc.execute("SELECT COUNT(*) FROM rides").fetchone()[0]
+        print({"rides": n, "jours_restants": left})
+        pathlib_p = __import__("pathlib").Path("data/rides_left.txt"); pathlib_p.parent.mkdir(parents=True, exist_ok=True); pathlib_p.write_text(str(left))
     elif a.cmd == "pmuhist":                     # diagnostic en LECTURE SEULE : le PMU donne-t-il jockey / entraîneur / arrivée pour les courses passées, et jusqu'où ?
         t0 = dt.date.fromisoformat(day)
         for back in (1, 7, 30, 90, 180, 365, 730, 1095, 1460, 1825, 2555, 3650):

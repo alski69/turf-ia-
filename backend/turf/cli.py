@@ -15,7 +15,7 @@ def target_day():
 
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="turf")
-    ap.add_argument("cmd", choices=["collect", "predict", "results", "train", "export", "daily", "nightly", "evening", "morning", "odds", "zebackfill", "ztlines", "diag", "backtest", "reshoe", "backfill", "replay", "repair", "fixhist", "rehist", "demo"])
+    ap.add_argument("cmd", choices=["collect", "predict", "results", "train", "export", "daily", "nightly", "evening", "morning", "odds", "zebackfill", "ztlines", "diag", "backtest", "reshoe", "backfill", "replay", "repair", "fixhist", "rehist", "pmuhist", "demo"])
     ap.add_argument("--date", default=None)
     ap.add_argument("--days", type=int, default=30)
     ap.add_argument("--no-history", action="store_true")
@@ -112,6 +112,36 @@ def main(argv=None):
             print(d, r)
         pub = target_day()                       # le site est redéployé à chaque exécution : on republie le jour courant
         print({"date": pub, "races_exported": export.publish_day(conn, pub, predict=False)}); export.export_stats(conn)
+    elif a.cmd == "pmuhist":                     # diagnostic en LECTURE SEULE : le PMU donne-t-il jockey / entraîneur / arrivée pour les courses passées, et jusqu'où ?
+        t0 = dt.date.fromisoformat(day)
+        for back in (1, 7, 30, 90, 180, 365, 730, 1095, 1460, 1825, 2555, 3650):
+            d = (t0 - dt.timedelta(days=back)).isoformat()
+            out = {"date": d, "back_days": back}
+            try:
+                base = f"/programme/{pmu()._ddmmyyyy(d)}"
+                t = time.time()
+                races = pmu().parse_programme(pmu().get_json(base), d)
+                out["courses"] = len(races)
+                out["disciplines"] = sorted({r["discipline"] for r in races})
+                if races:
+                    r = next((x for x in races if x["discipline"] in ("ATTELE", "PLAT")), races[0])
+                    js = pmu().get_json(f"{base}/R{r['reunion']}/C{r['course']}/participants") or {}
+                    ps = js.get("participants") or []
+                    out["sample"] = f"R{r['reunion']}C{r['course']} {r['discipline']}"
+                    out["participants"] = len(ps)
+                    out["avec_jockey"] = sum(bool(p.get("driver") or p.get("jockey")) for p in ps)
+                    out["avec_entraineur"] = sum(bool(p.get("entraineur")) for p in ps)
+                    out["avec_arrivee"] = sum(bool(p.get("ordreArrivee")) for p in ps)
+                    ph = pmu().get_json(f"{base}/R{r['reunion']}/C{r['course']}/performances-detaillees/pretty") or {}
+                    cc = next((c for hp in (ph.get("participants") or []) for c in (hp.get("coursesCourues") or [])), None)
+                    pp = (cc or {}).get("participants") or []
+                    out["perf_detaillees_courses"] = sum(len(hp.get("coursesCourues") or []) for hp in (ph.get("participants") or []))
+                    out["perf_cles_participant"] = sorted(pp[0].keys())[:40] if pp else None
+                    out["perf_avec_jockey"] = sum(bool(p.get("nomJockey") or p.get("jockey") or p.get("driver")) for p in pp)
+                    out["secondes"] = round(time.time() - t, 1)
+            except Exception as e:
+                out["erreur"] = str(e)[:200]
+            print("PMUHIST", json.dumps(out, ensure_ascii=False))
     elif a.cmd == "diag":                        # diagnostic en lecture seule : valeurs brutes de ferrure envoyées par le PMU
         import collections
         base = f"/programme/{pmu()._ddmmyyyy(day)}"

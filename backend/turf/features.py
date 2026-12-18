@@ -28,7 +28,7 @@ def _history(conn, keys, before):
                 f"""SELECT r.*, h.date, h.hippodrome, h.discipline, h.distance, h.going, h.field_size, h.track_type
                     FROM hist_results r JOIN hist_races h USING(hist_id)
                     WHERE r.horse_key IN ({ph}) AND h.date<? ORDER BY h.date DESC""", [*ch, before]):
-            out[r["horse_key"]].append(dict(r))
+            d = dict(r); d["rk"] = db.sane_rk(d.get("rk")); out[r["horse_key"]].append(d)
     return out
 
 

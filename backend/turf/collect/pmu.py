@@ -48,11 +48,11 @@ def _rk_seconds(x):
     if x in (None, "", 0):
         return None
     if isinstance(x, (int, float)):
-        return x / 1000.0 if x > 1000 else float(x)
+        return db.sane_rk(x / 1000.0 if x > 1000 else float(x))
     m = re.match(r"\s*(\d+)'(\d+)\"?(\d*)", str(x))
     if m:
         frac = float("0." + m.group(3)) if m.group(3) else 0.0
-        return int(m.group(1)) * 60 + int(m.group(2)) + frac
+        return db.sane_rk(int(m.group(1)) * 60 + int(m.group(2)) + frac)
     return None
 
 

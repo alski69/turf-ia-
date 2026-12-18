@@ -1023,3 +1023,11 @@ def test_hippo_key_unifies_spellings():
     assert db.hippo_key("GB-ASCOT") == db.hippo_key("ASCOT")
     assert db.hippo_key("AGON-COUTAINVILLE") == db.hippo_key("AGON COUTAINVILLE")
     assert db.hippo_key("LONGCHAMP") != db.hippo_key("CHANTILLY")
+
+
+def test_sentinel_and_absurd_rk_are_ignored():
+    from turf import db
+    from turf.collect import pmu
+    assert db.sane_rk(568.8) is None and db.sane_rk(148.8) is None and db.sane_rk(22.1) is None
+    assert db.sane_rk(74.3) == 74.3
+    assert pmu._rk_seconds(568800) is None and pmu._rk_seconds(74300) == 74.3

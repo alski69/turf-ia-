@@ -182,3 +182,11 @@ def hippo_variants(conn, name):
     for t in ("hist_races", "races"):
         out |= {r[0] for r in conn.execute(f"SELECT DISTINCT hippodrome FROM {t}") if r[0] and hippo_key(r[0]) == k}
     return sorted(out)
+
+
+RK_MIN, RK_MAX = 50.0, 130.0      # réduction kilométrique plausible (s/km) ; au-delà : codes sentinelles (568,8 ; 148,8…) ou erreurs de lecture
+
+
+def sane_rk(v):
+    """Une réduction kilométrique hors de [50 ; 130] s/km n'est pas un chrono : traitée comme absente (la donnée brute reste en base)."""
+    return v if v is not None and RK_MIN <= v <= RK_MAX else None

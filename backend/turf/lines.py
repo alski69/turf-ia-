@@ -63,7 +63,7 @@ def _load_network(conn, keys, disc, before, hippo=None):
         for r in conn.execute(f"SELECT * FROM hist_races WHERE hist_id IN ({qs})", chunk):
             races[r["hist_id"]] = dict(r)
         for r in conn.execute(f"SELECT * FROM hist_results WHERE hist_id IN ({qs})", chunk):
-            results[r["hist_id"]].append(dict(r))
+            d = dict(r); d["rk"] = db.sane_rk(d.get("rk")); results[r["hist_id"]].append(d)
     return races, results
 
 

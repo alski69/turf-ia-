@@ -23,3 +23,12 @@ Limite : mesuré par ajustement hors ligne (Plackett-Luce pénalisé), proxy de 
 ## Chantier 4 — anomalies de données
 - Chronos : 225 réductions kilométriques aberrantes sur 287 379 (valeurs-codes 568,8 [112 fois] et 148,8 [68 fois], et des valeurs < 50 s/km). Désormais traitées comme absentes à la lecture (`db.sane_rk`, bornes 50–130 s/km) et à la collecte ; la donnée brute reste en base. Impact : 6 partants sur 937 le 17/12 avaient un chrono aberrant dans leur historique.
 - Courses réglées « sans gagnant unique » : 5 courses (Krieau, Vincennes 03/11, Pornichet, Chartres, Le Mans) ont DEUX vainqueurs ex æquo (arrivée 1-1-3) : ce n'est pas une erreur de données. Elles sont exclues des comparaisons de log-loss (un seul gagnant attendu) mais conservées en base.
+
+## Chantier 7 — règle « absent depuis plus de 90 jours » (mesure, règle conservée telle que demandée)
+Rejeu chronologique (poids appris sur le passé, podium 1/0,5/0,25), mêmes courses avec et sans la règle :
+- Courses avec ≥ 1 cheval écarté : 56 % (plat, attelé), 63 % (obstacle), 38 % (monté).
+- Le vainqueur est un cheval écarté dans 9,7 % des courses de plat (79/814), 5,5 % en attelé (38/689), 13 % en obstacle (14/108).
+- N°1 gagnant : plat 22,2 % → 22,1 % ; attelé 27,9 % → 27,0 % ; obstacle 18,5 % → 17,6 % ; monté 17,9 % → 19,0 %.
+- Podium dans notre top 3 : plat 45,9 → 45,1 ; attelé 44,0 → 43,6 ; obstacle 46,6 → 44,4 ; monté 45,6 → 46,0.
+- Aucun gain démontré (les écarts sont dans le bruit), léger recul en plat/attelé/obstacle ; la log-loss n'est pas comparable (le vainqueur écarté n'a plus de probabilité).
+- Chevaux > 90 j : ils placent moins que le hasard (attelé 15,7 % vs 24,4 % attendu ; plat 27,7 % vs 31,2 %) mais gagnent à peu près ce que le modèle leur donne (attelé 5,5 % vs 6,3 %).

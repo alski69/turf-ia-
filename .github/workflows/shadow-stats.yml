@@ -40,6 +40,6 @@ jobs:
           cp "$GITHUB_WORKSPACE"/data/rides.sqlite.gz . && git add -A && git commit -qm "rides $(date -u +%F-%H%M)" && git push -f origin rides-data
       - name: Publier l'instantané (branche orpheline shadow-stats)
         run: |
-          gzip -kf data/shadow/people_stats.sqlite
+          gzip -kf data/shadow/people_stats.sqlite data/shadow/combos.sqlite
           git worktree add --detach /tmp/ds && cd /tmp/ds && git checkout --orphan shadow-stats && git rm -rf . -q
-          cp "$GITHUB_WORKSPACE"/data/shadow/people_stats.sqlite.gz . && git add -A && git commit -qm "stats $(date -u +%F-%H%M)" && git push -f origin shadow-stats
+          cp "$GITHUB_WORKSPACE"/data/shadow/people_stats.sqlite.gz "$GITHUB_WORKSPACE"/data/shadow/combos.sqlite.gz . && git add -A && git commit -qm "stats $(date -u +%F-%H%M)" && git push -f origin shadow-stats

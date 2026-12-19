@@ -1271,3 +1271,67 @@ def test_shadow_independent_verification_matches_snapshot(tmp_path):
     assert sr._verify([race], tmp_path / "rd.sqlite")["ecarts"] == 0
     race["rows"] = [{**row, "j_wins": w + 1}]                                       # un cumul falsifié est détecté
     assert sr._verify([race], tmp_path / "rd.sqlite")["ecarts"] == 1
+
+
+# ------------------------------------------------------------------------------------------------ case « déjà gagné ici avec ce jockey »
+def test_combos_block_counts_only_past_wins_and_flags_shoes(conn, tmp_path):
+    from turf import combos
+    synthetic.simulate(conn, "ATTELE", days=2, races_per_day=1, predict_from=999, start="2026-12-20")
+    rid, date = conn.execute("SELECT race_id, date FROM races ORDER BY date DESC LIMIT 1").fetchone()
+    conn.execute("UPDATE races SET hippodrome='PARIS-VINCENNES', distance=2700 WHERE race_id=?", (rid,))
+    nums = [r[0] for r in conn.execute("SELECT num FROM runners WHERE race_id=? ORDER BY num", (rid,))]
+    hk = {n: conn.execute("SELECT horse_key FROM runners WHERE race_id=? AND num=?", (rid, n)).fetchone()[0] for n in nums}
+    conn.execute("UPDATE runners SET jockey='A. MARTIN', trainer='B. DURAND', shoes='D4' WHERE race_id=? AND num=?", (rid, nums[0]))
+    conn.execute("UPDATE runners SET jockey='C. LEROY', trainer='D. PETIT', shoes='FERRE' WHERE race_id=? AND num=?", (rid, nums[1]))
+    # nos propres données : la victoire du cheval 1 ici, ferré à l'époque
+    conn.execute("INSERT INTO races(race_id,date,hippodrome,name,discipline,distance,status) VALUES('old','2026-06-01','VINCENNES','X','ATTELE',2700,'SETTLED')")
+    conn.execute("INSERT INTO runners(race_id,num,horse_key,name,jockey,shoes,status,finish_pos) VALUES('old',1,?,?,?,?,?,?)", (hk[nums[0]], "H", "ANTOINE MARTIN", "FERRE", "PARTANT", 1))
+    conn.commit()
+    R = lambda d, h, j, t, hip, dist, place, code="OK": (d, h, j, t, hip, dist, place, code)
+    rows = [R("2026-06-01", hk[nums[0]], "A. MARTIN", "B. DURAND", "VINCENNES", 2700, 1), R("2026-07-01", hk[nums[0]], "A. MARTIN", "B. DURAND", "PARIS-VINCENNES", 2100, 4),
+            R("2026-08-01", hk[nums[0]], "A. MARTIN", "B. DURAND", "VINCENNES", 2700, None, "DQ"),            # incident : ni victoire ni course comptée
+            R(date, hk[nums[0]], "A. MARTIN", "B. DURAND", "VINCENNES", 2700, 1),                          # le jour même : jamais compté
+            R("2026-12-30", hk[nums[0]], "A. MARTIN", "B. DURAND", "VINCENNES", 2700, 1),                  # futur : jamais compté
+            R("2026-05-01", hk[nums[1]], "Z. AUTRE", "D. PETIT", "VINCENNES", 2100, 1)]                    # a gagné ici mais avec un autre jockey
+    rc = _rides_db(tmp_path, [(d, "ATTELE", j, t, p, c, 10, "PARTANT") for d, h, j, t, hip, dist, p, c in rows])
+    for i, (d, h, j, t, hip, dist, p, c) in enumerate(rows):
+        rc.execute("UPDATE rides SET horse_key=?, hippodrome=?, distance=? WHERE course=?", (h, hip, dist, i))
+    rc.commit()
+    meta = combos.build(rc, tmp_path / "c.sqlite")
+    res = engine.analyse_race(conn, rid, store=False, use_gbm=False)
+    for d in res["runners"]:
+        d["shoe_change"] = None
+    from turf.features import race_inputs
+    race, rn = race_inputs(conn, rid)
+    b = combos.analyse(conn, race, rn, res["runners"], path=tmp_path / "c.sqlite")
+    assert b["status"] == "ok" and [e["num"] for e in b["top3"]] == [nums[0]]
+    j = b["top3"][0]["jockey_here"]
+    assert (j["n"], j["wins"], j["podiums"], j["wins_same_dist"], j["last_win"]) == (2, 1, 1, 1, "2026-06-01")      # 2 courses sans incident, 1 victoire avant le jour
+    assert b["top3"][0]["trainer_here"]["wins"] == 1 and b["top3"][0]["any_jockey_here"]["wins"] == 1
+    sh = b["top3"][0]["shoe"]
+    assert sh["today"] == "D4" and sh["at_win"] == "FERRE" and sh["at_win_label"] == "ferré"          # déferré aujourd'hui, ferré lors de la victoire
+    assert [e["num"] for e in b["others"]] == [nums[1]] and b["others"][0]["jockey_here"] is None    # déjà gagné ici mais avec un autre jockey
+    assert combos.analyse(conn, race, rn, res["runners"], path=tmp_path / "absent.sqlite") == {"status": "absent"}
+    snap = json.dumps(res["runners"], default=str)
+    combos.analyse(conn, race, rn, res["runners"], path=tmp_path / "c.sqlite")
+    assert json.dumps(res["runners"], default=str) == snap                                             # lecture seule
+
+
+def test_combos_block_does_not_change_the_prediction_files(conn, tmp_path, monkeypatch):
+    import datetime as _dt
+    from turf import combos
+    synthetic.simulate(conn, "PLAT", days=2, races_per_day=1, predict_from=999, start="2026-12-20")
+    rid, date = conn.execute("SELECT race_id, date FROM races ORDER BY date DESC LIMIT 1").fetchone()
+    conn.execute("UPDATE races SET status='SCHEDULED', start_ts=?", (int((_dt.datetime.now(_dt.timezone.utc).timestamp() + 3600) * 1000),))
+    conn.execute("UPDATE runners SET finish_pos=NULL"); conn.execute("DELETE FROM predictions"); conn.commit()
+    export.export_day(conn, date, out=tmp_path / "a", predict=True)
+    monkeypatch.setattr(combos, "analyse", lambda *a, **k: {"status": "ok", "top3": [], "others": [], "as_of": "x"})
+    conn.execute("DELETE FROM predictions"); conn.commit()
+    export.export_day(conn, date, out=tmp_path / "b", predict=True)
+    a = json.loads((tmp_path / "a" / "races" / f"{rid}.json").read_text()); b = json.loads((tmp_path / "b" / "races" / f"{rid}.json").read_text())
+    assert "combos" in a and "combos" in b
+    a.pop("combos"); b.pop("combos")
+    assert a == b                                                                                      # tout le reste (pronostic, probabilités, classements) identique
+    monkeypatch.setattr(combos, "analyse", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("panne")))
+    export.export_day(conn, date, out=tmp_path / "c", predict=True)                                    # une panne du bloc ne bloque pas la publication
+    assert json.loads((tmp_path / "c" / "races" / f"{rid}.json").read_text())["combos"]["status"] == "error"

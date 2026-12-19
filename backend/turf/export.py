@@ -1,7 +1,7 @@
 """Export JSON statique consommé par la PWA (hébergée gratuitement sur GitHub Pages)."""
 from __future__ import annotations
 import json, os, pathlib, datetime as dt
-from . import db, engine, config, music, opportunity, expert, outsider, synthese, shoes
+from . import db, engine, config, music, opportunity, expert, outsider, synthese, shoes, combos
 from .features import trainer_context, race_inputs
 
 
@@ -180,6 +180,10 @@ def export_day(conn, date_iso, out=None, predict=True, main=True):
             outs = outsider.analyse(race, res["runners"], zmap, info, fav_lines, calib)
         except Exception as e:
             outs = {"status": "error", "error": str(e)}
+        try:                                                      # repères cheval × jockey × entraîneur × hippodrome : bloc séparé, lecture seule
+            cmb = combos.analyse(conn, race, rrows, res["runners"])
+        except Exception as e:
+            cmb = {"status": "error", "error": str(e)}
         meta = {k: race[k] for k in ("race_id", "date", "reunion", "course", "hippodrome", "name", "discipline", "distance",
                                     "track_type", "going", "corde", "start_mode", "prize", "start_ts", "status", "source")}
         meta["weather"] = json.loads(race["weather_json"]) if race.get("weather_json") else None
@@ -189,7 +193,7 @@ def export_day(conn, date_iso, out=None, predict=True, main=True):
         meta["odds_count"] = len(priced)
         meta["odds_at"] = race.get("odds_at")                    # heure (UTC) du dernier relevé des cotes : « cotes de 11:44 »
         _write(out / "races" / f"{rid}.json", {**meta, "runners": res["runners"], "lines_by_horse": lines_by_horse,
-                                                "fav_lines": fav_lines, "opportunities": opp, "expert": exp, "outsiders": outs,
+                                                "fav_lines": fav_lines, "opportunities": opp, "expert": exp, "outsiders": outs, "combos": cmb,
                                                 "lines": [],           # compat. anciennes versions de l'app (ne plus l'utiliser)
                                                 "model": res["model"]})
         top = res["runners"][:3]

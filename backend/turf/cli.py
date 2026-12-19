@@ -133,6 +133,8 @@ def main(argv=None):
             raise SystemExit("aucun jour récent complet : instantané non mis à jour")
         out = pathlib.Path(os.environ.get("TURF_SHADOW_DIR") or "data/shadow") / "people_stats.sqlite"
         print({"jours_restants": left, **shadow.build_snapshot(rc, d.isoformat(), out)})
+        from . import combos
+        print({"combos": combos.build(rc, out.with_name("combos.sqlite"), d.isoformat())})      # repères « déjà gagné ici avec ce jockey » (case d'information)
     elif a.cmd == "shadowreport":                # mode parallèle : rapports de validation (lecture seule) par discipline
         from . import shadow_report, shadow
         sd = pathlib.Path(os.environ.get("TURF_SHADOW_DIR") or "data/shadow")

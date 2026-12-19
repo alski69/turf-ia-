@@ -1,0 +1,7 @@
+{
+ "_note": "Coefficients FIGÉS du mode parallèle (voir SHADOW_MODE.md). Unités : logit (softmax à T=1) ; le terme ajouté à l'heuristique est T × a × z. Ajustés une seule fois, jamais réappris pendant la validation.",
+ "_method": "Plackett-Luce pénalisé (podium 1/0,5/0,25, ridge 0,03) sur les courses réglées du 2026-10-21 au 2026-12-17, avec pour décalage fixe les poids de production du 2026-12-18 ET la variable « marché » reconstituée depuis les cotes ; statistiques jockey/entraîneur 3 ans, incidents exclus, calculées strictement avant chaque course.",
+ "_attendu_hors_echantillon": "Mesuré en blocs hebdomadaires sur les probabilités PUBLIÉES (courses cotées) : PLAT +0,006 [-0,003 ; +0,015] (non significatif) ; ATTELE +0,0105 [+0,004 ; +0,017] mais podium -0,0047 [-0,0092 ; -0,0004]. Ces attentes ne valident rien : seules les courses futures comptent.",
+ "PLAT":   {"a_jockey": 0.1543219, "a_trainer": 0.0798428, "fit_through": "2026-12-17", "n_races": 1626},
+ "ATTELE": {"a_jockey": 0.1407272, "a_trainer": 0.0383357, "fit_through": "2026-12-17", "n_races": 1466}
+}

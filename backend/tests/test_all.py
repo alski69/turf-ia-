@@ -1087,3 +1087,187 @@ def test_rides_run_survives_a_failing_day_and_gives_up(tmp_path):
         left = rides.run(c, "2023-05-02", 1, 1, pmu=BadPMU)
     assert left == 0                                                     # abandonné après 3 tentatives, la boucle ne tourne pas à l'infini
     assert c.execute("SELECT errors, attempts FROM rides_days").fetchone()[:] == (1, 3)
+
+
+# ------------------------------------------------------------------------------------------------ mode parallèle (shadow)
+def _rides_db(tmp_path, rows):
+    """rows : (date, disc, jockey, trainer, place, code, n_partants, status)"""
+    from turf import rides
+    c = rides.connect(tmp_path / "rd.sqlite")
+    for i, (d, disc, j, t, place, code, n, st) in enumerate(rows):
+        c.execute("INSERT INTO rides VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", (d, 1, i, 1, "X", disc, 2000, f"H{i}", f"H{i}", j, t, st, place, code, n))
+    c.commit()
+    return c
+
+
+def test_shadow_snapshot_is_point_in_time_and_documents_denominators(tmp_path):
+    from turf import shadow
+    rows = [("2026-01-01", "PLAT", "A. MARTIN", "B. DUPONT", 1, "OK", 10, "PARTANT"),         # victoire
+            ("2026-01-02", "PLAT", "A. MARTIN", "B. DUPONT", 3, "OK", 10, "PARTANT"),         # podium
+            ("2026-01-03", "PLAT", "A. MARTIN", "B. DUPONT", None, "OK", 10, "PARTANT"),      # non classé : compté
+            ("2026-01-04", "PLAT", "A. MARTIN", "B. DUPONT", None, "DQ", 10, "PARTANT"),      # disqualifié : donnée brute, hors taux
+            ("2026-01-05", "PLAT", "A. MARTIN", "B. DUPONT", None, "OK", 10, "NON_PARTANT"),  # non-partant : jamais compté
+            ("2026-01-10", "PLAT", "A. MARTIN", "B. DUPONT", 1, "OK", 10, "PARTANT"),         # le jour même de l'instantané : compté (<= as_of)
+            ("2026-01-11", "PLAT", "A. MARTIN", "B. DUPONT", 1, "OK", 10, "PARTANT"),         # FUTUR : jamais compté
+            ("2022-01-01", "PLAT", "A. MARTIN", "B. DUPONT", 1, "OK", 10, "PARTANT")]         # hors fenêtre de 3 ans
+    rc = _rides_db(tmp_path, rows)
+    meta = shadow.build_snapshot(rc, "2026-01-10", tmp_path / "s.sqlite")
+    p = shadow.PeopleStats(tmp_path / "s.sqlite")
+    n_all, n_inc, n, wins, pod, e1, e3, amb = p.get("J", "PLAT", shadow.nkey("ANTOINE MARTIN"))     # « A. MARTIN » et « ANTOINE MARTIN » = même clé
+    assert (n_all, n_inc, n, wins, pod) == (5, 1, 4, 2, 3)
+    assert e1 == pytest.approx(0.4) and e3 == pytest.approx(1.2) and meta["as_of"] == "2026-01-10"
+    assert p.get("T", "ATTELE", shadow.nkey("B. DUPONT")) is None                              # discipline séparée
+
+
+def test_shadow_homonyms_are_flagged(tmp_path):
+    from turf import shadow
+    rows = [("2026-01-01", "PLAT", "JEAN MARTIN", "T. X", 1, "OK", 10, "PARTANT"), ("2026-01-02", "PLAT", "JACQUES MARTIN", "T. X", 2, "OK", 10, "PARTANT"),
+            ("2026-01-03", "PLAT", "L. DURAND", "T. X", 2, "OK", 10, "PARTANT"), ("2026-01-04", "PLAT", "LUC DURAND", "T. X", 2, "OK", 10, "PARTANT")]
+    shadow.build_snapshot(_rides_db(tmp_path, rows), "2026-02-01", tmp_path / "s.sqlite")
+    p = shadow.PeopleStats(tmp_path / "s.sqlite")
+    assert p.get("J", "PLAT", shadow.nkey("JEAN MARTIN"))[-1] == 1                             # deux prénoms complets différents, même initiale
+    assert p.get("J", "PLAT", shadow.nkey("L. DURAND"))[-1] == 0                               # abrégé + prénom complet compatibles : pas d'alerte
+
+
+def test_shadow_smoothing_does_not_flatter_small_samples():
+    from turf import shadow
+    two = shadow.person_features((2, 0, 2, 2, 2, 0.2, 0.6, 0))              # 2 courses, 2 victoires
+    big = shadow.person_features((200, 0, 200, 40, 80, 20.0, 60.0, 0))      # 200 courses, 20 % de victoires
+    assert two["rate_win"] == 1.0 and two["smooth_win"] < 0.2               # taux brut 100 % mais lissé près du hasard (10 %)
+    assert two["excess"] < 0.1 * (2 - 0.6) / 2 and two["excess"] < big["excess"] / 1.5      # 2 courses : moins de 10 % du signal brut
+    assert shadow.person_features(None)["excess"] is None
+    z = shadow.zscore([None, 0.1, 0.1, 0.3]); assert z[0] == 0 and z[3] > 0 and max(abs(z)) <= 3
+
+
+def _shadow_setup(conn, tmp_path, snap_as_of="2026-12-30"):
+    from turf import shadow
+    synthetic.simulate(conn, "PLAT", days=4, races_per_day=1, predict_from=999, start="2026-12-31")
+    rid, date = conn.execute("SELECT race_id, date FROM races ORDER BY date DESC LIMIT 1").fetchone()
+    names = ["A. MARTIN", "B. DURAND", "C. LEROY", "D. PETIT"]
+    for num, in conn.execute("SELECT num FROM runners WHERE race_id=?", (rid,)).fetchall():
+        conn.execute("UPDATE runners SET jockey=?, trainer=?, odds=? WHERE race_id=? AND num=?",
+                     (names[num % 4], names[(num + 1) % 4], 2.0 + num, rid, num))
+    db.set_state(conn, "PLAT", "market_alpha", 0.5)
+    conn.commit()
+    rows = []
+    for i, nm in enumerate(names):                                            # historique : A. MARTIN très bon, D. PETIT mauvais
+        for k in range(40):
+            place = 1 if (i == 0 and k % 3 == 0) else (2 if i == 0 else (None if i == 3 else 5))
+            rows.append(("2026-%02d-%02d" % (6 + k // 28, 1 + k % 28), "PLAT", nm, nm, place, "OK", 10, "PARTANT"))
+    rc = _rides_db(tmp_path, rows)
+    sd = tmp_path / "shadow"; sd.mkdir()
+    shadow.build_snapshot(rc, snap_as_of, sd / "people_stats.sqlite")
+    return rid, date, sd
+
+
+def test_shadow_with_zero_coefficients_reproduces_production(conn, tmp_path):
+    import copy
+    from turf import shadow
+    rid, date, sd = _shadow_setup(conn, tmp_path)
+    res = engine.analyse_race(conn, rid, store=False, use_gbm=False)
+    snap = copy.deepcopy(res)
+    info = {r["num"]: dict(r) for r in conn.execute("SELECT num, jockey, trainer, horse_key FROM runners WHERE race_id=?", (rid,))}
+    people = shadow.PeopleStats(sd / "people_stats.sqlite")
+    zero = {"PLAT": {"a_jockey": 0.0, "a_trainer": 0.0}}
+    head, rows = shadow.compute(res, people, info, zero, res["race"])
+    for r, d in zip(rows, res["runners"]):
+        assert r["p_win_new"] == pytest.approx(d["p_win"], abs=1e-9) and r["p_pub_new"] == pytest.approx(d["p_pub"], abs=1e-9)
+    assert head["all_priced"] == 1 and head["market_alpha"] == 0.5
+    head, rows = shadow.compute(res, people, info, {"PLAT": {"a_jockey": 0.3, "a_trainer": 0.1}}, res["race"])
+    assert sum(r["p_pub_new"] for r in rows) == pytest.approx(1.0) and any(abs(r["p_pub_new"] - r["p_pub_cur"]) > 1e-4 for r in rows)
+    assert res == snap                                                         # le résultat de production n'a pas bougé d'un octet
+    good = next(r for r in rows if r["j_key"] == shadow.nkey("A. MARTIN") and r["j_n"] == 40)
+    assert good["j_rate_podium"] == 1.0 and good["j_smooth_podium"] < 1.0 and good["j_excess"] > 0   # lissage : jamais le taux brut
+
+
+def test_shadow_record_writes_only_its_own_base_and_guards_leak_and_start(conn, tmp_path, monkeypatch):
+    from turf import shadow
+    rid, date, sd = _shadow_setup(conn, tmp_path)
+    res = engine.analyse_race(conn, rid, store=False, use_gbm=False)
+    before_pred = conn.execute("SELECT COUNT(*) FROM predictions").fetchone()[0]
+    assert shadow.record(conn, res, rid, now_ms=1, shadow_dir=sd) == "ok"
+    sc = shadow.connect(sd / "shadow.sqlite")
+    h = sc.execute("SELECT * FROM shadow_races WHERE race_id=?", (rid,)).fetchone()
+    assert h["stats_as_of"] < h["date"] and h["shadow_version"] == shadow.SHADOW_VERSION and h["engine_version"] and h["calc_ts"]
+    n = sc.execute("SELECT COUNT(*) FROM shadow_runners WHERE race_id=?", (rid,)).fetchone()[0]
+    assert n == len(res["runners"]) and conn.execute("SELECT COUNT(*) FROM predictions").fetchone()[0] == before_pred
+    assert shadow.record(conn, res, rid, now_ms=1, shadow_dir=sd) == "ok"      # republié : la ligne est remplacée, pas dupliquée
+    assert sc.execute("SELECT COUNT(*) FROM shadow_races").fetchone()[0] == 1
+    # garde anti-fuite : instantané daté du jour de la course (ou après) => rien n'est enregistré
+    from turf import shadow as sh
+    rc2 = _rides_db(tmp_path / "x" if (tmp_path / "x").mkdir() is None else tmp_path, [("2026-12-31", "PLAT", "A. MARTIN", "B. DURAND", 1, "OK", 10, "PARTANT")])
+    sd2 = tmp_path / "shadow2"; sd2.mkdir()
+    sh.build_snapshot(rc2, date, sd2 / "people_stats.sqlite")
+    assert "non antérieur" in sh.record(conn, res, rid, now_ms=1, shadow_dir=sd2)
+    assert not (sd2 / "shadow.sqlite").exists()
+    # course commencée : rien n'est enregistré
+    res2 = dict(res); res2["race"] = {**res["race"], "start_ts": 1000}
+    assert "commencée" in sh.record(conn, res2, rid, now_ms=2000, shadow_dir=sd)
+    assert sh.record(conn, res, rid, shadow_dir=None) == "inactif"
+    # discipline hors périmètre : jamais d'obstacle ni de monté
+    res3 = dict(res); res3["race"] = {**res["race"], "discipline": "MONTE"}
+    assert sh.record(conn, res3, rid, now_ms=1, shadow_dir=sd) == "hors périmètre"
+
+
+def test_shadow_hook_leaves_published_files_identical(conn, tmp_path, monkeypatch):
+    import datetime as _dt
+    from turf import shadow
+    rid, date, sd = _shadow_setup(conn, tmp_path, snap_as_of="2026-12-30")
+    soon = int((_dt.datetime.now(_dt.timezone.utc).timestamp() + 3600) * 1000)
+    conn.execute("UPDATE races SET status='SCHEDULED', start_ts=?", (soon,))
+    conn.execute("UPDATE runners SET finish_pos=NULL")
+    conn.execute("DELETE FROM predictions"); conn.commit()
+    monkeypatch.delenv("TURF_SHADOW_DIR", raising=False)
+    export.export_day(conn, date, out=tmp_path / "a", predict=True)
+    pa = conn.execute("SELECT race_id,num,p_win,p_pub,rank,heur_score,z_json FROM predictions ORDER BY race_id,num").fetchall()
+    conn.execute("DELETE FROM predictions"); conn.commit()
+    monkeypatch.setenv("TURF_SHADOW_DIR", str(sd))
+    export.export_day(conn, date, out=tmp_path / "b", predict=True)
+    pb = conn.execute("SELECT race_id,num,p_win,p_pub,rank,heur_score,z_json FROM predictions ORDER BY race_id,num").fetchall()
+    assert [tuple(r) for r in pa] == [tuple(r) for r in pb]
+    fa = sorted((tmp_path / "a" / "races").glob("*.json")); fb = sorted((tmp_path / "b" / "races").glob("*.json"))
+    assert [f.name for f in fa] == [f.name for f in fb] and fa
+    assert all(x.read_bytes() == y.read_bytes() for x, y in zip(fa, fb))       # publication identique à l'octet près
+    assert shadow.connect(sd / "shadow.sqlite").execute("SELECT COUNT(*) FROM shadow_races").fetchone()[0] >= 1
+    # une panne de l'ombre ne bloque jamais la publication
+    monkeypatch.setattr(shadow, "record", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("panne")))
+    export.export_day(conn, date, out=tmp_path / "c", predict=True)
+    assert (tmp_path / "c" / "races" / f"{rid}.json").read_bytes() == (tmp_path / "a" / "races" / f"{rid}.json").read_bytes()
+
+
+def test_shadow_report_metrics_and_verdict(tmp_path):
+    from turf import shadow_report as sr
+    rng = __import__("random").Random(4)
+    races = []
+    for i in range(120):
+        n = 8; w = rng.randrange(n)
+        base = [1.0] * n; base[w] = 2.0
+        cur = [x / sum(base) for x in base]
+        sharp = [3.0 if j == w else 1.0 for j in range(n)]
+        new = [x / sum(sharp) for x in sharp]
+        pos = [1 if j == w else (j + 2 if j < w else j + 1) for j in range(n)]
+        rows = [{"p_pub_cur": cur[j], "p_pub_new": new[j], "p_win_cur": cur[j], "p_win_new": new[j]} for j in range(n)]
+        races.append({"rid": f"r{i}", "rows": rows, "pos": pos})
+    same = [{**r, "rows": [{**x, "p_pub_new": x["p_pub_cur"], "p_win_new": x["p_win_cur"]} for x in r["rows"]]} for r in races]
+    c0 = sr.compare(same, "p_pub")
+    assert all(abs(m["gain"]) < 1e-12 for m in c0["metrics"].values())             # mêmes probabilités => gain nul exact
+    c1 = sr.compare(races, "p_pub")
+    assert c1["metrics"]["ll"]["gain"] > 0 and c1["metrics"]["ll"]["ic95"][0] > 0
+    assert sr.verdict(c1, 120).startswith("EN COURS")                              # sous 300 courses : jamais de conclusion
+    assert sr.verdict(c1, 300).startswith("AMÉLIORATION CONFIRMÉE")
+    assert sr.verdict(c0, 300).startswith("NON CONFIRMÉE")
+
+
+def test_shadow_independent_verification_matches_snapshot(tmp_path):
+    from turf import shadow, shadow_report as sr
+    rows = [("2026-03-%02d" % (1 + k), "PLAT", "A. MARTIN", "B. DUPONT", 1 if k % 4 == 0 else (None if k % 5 == 0 else 6), "DQ" if k % 5 == 0 and k % 4 else "OK", 10, "PARTANT") for k in range(20)]
+    rc = _rides_db(tmp_path, rows)
+    shadow.build_snapshot(rc, "2026-03-15", tmp_path / "s.sqlite")
+    rec = shadow.PeopleStats(tmp_path / "s.sqlite")
+    n_all, n_inc, n, w, pod = rec.get("J", "PLAT", shadow.nkey("A. MARTIN"))[:5]
+    row = {"num": 1, "j_key": shadow.nkey("A. MARTIN"), "t_key": shadow.nkey("B. DUPONT"), "j_n_all": n_all, "j_n_inc": n_inc, "j_n": n, "j_wins": w, "j_podiums": pod,
+           "t_n_all": n_all, "t_n_inc": n_inc, "t_n": n, "t_wins": w, "t_podiums": pod}
+    race = {"rid": "r", "disc": "PLAT", "date": "2026-03-16", "row": {"stats_as_of": "2026-03-15"}, "rows": [row]}
+    assert sr._verify([race], tmp_path / "rd.sqlite")["ecarts"] == 0
+    race["rows"] = [{**row, "j_wins": w + 1}]                                       # un cumul falsifié est détecté
+    assert sr._verify([race], tmp_path / "rd.sqlite")["ecarts"] == 1

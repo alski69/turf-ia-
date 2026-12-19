@@ -1,0 +1,45 @@
+name: shadow-stats
+# MODE PARALLÈLE (shadow) — étape 1 : chaque nuit, complète la base rides avec les derniers jours puis fige l'instantané
+# « statistiques jockey/entraîneur au jour J » (courses jusqu'à la veille). N'écrit que sur les branches « rides-data » et « shadow-stats » :
+# ni la base de production (branche data), ni le site, ni les pronostics ne sont touchés.
+on:
+  schedule:
+    - cron: "15 3 * * *"
+  workflow_dispatch:
+permissions: {contents: write}
+concurrency: {group: rides, cancel-in-progress: false}
+jobs:
+  stats:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Restaurer la base rides
+        run: |
+          mkdir -p data/shadow
+          git fetch origin rides-data
+          git show FETCH_HEAD:rides.sqlite.gz | gunzip > data/rides.sqlite
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12", cache: pip, cache-dependency-path: backend/requirements.txt}
+      - run: pip install -r backend/requirements.txt
+      - name: Compléter les derniers jours et figer l'instantané
+        working-directory: backend
+        env:
+          TURF_DB: "${{ github.workspace }}/data/unused.sqlite"
+          TURF_RIDES_DB: "${{ github.workspace }}/data/rides.sqlite"
+          TURF_SHADOW_DIR: "${{ github.workspace }}/data/shadow"
+        run: python -m turf.cli shadowstats --days 14 --minutes 30
+      - name: Sauvegarder la base rides (1 seul commit orphelin)
+        run: |
+          python - <<'PY'
+          import sqlite3; c=sqlite3.connect("data/rides.sqlite"); c.execute("PRAGMA wal_checkpoint(TRUNCATE)"); c.close()
+          PY
+          gzip -kf data/rides.sqlite
+          git config user.name "turf-bot"; git config user.email "turf-bot@users.noreply.github.com"
+          git worktree add --detach /tmp/dr && cd /tmp/dr && git checkout --orphan rides-data && git rm -rf . -q
+          cp "$GITHUB_WORKSPACE"/data/rides.sqlite.gz . && git add -A && git commit -qm "rides $(date -u +%F-%H%M)" && git push -f origin rides-data
+      - name: Publier l'instantané (branche orpheline shadow-stats)
+        run: |
+          gzip -kf data/shadow/people_stats.sqlite
+          git worktree add --detach /tmp/ds && cd /tmp/ds && git checkout --orphan shadow-stats && git rm -rf . -q
+          cp "$GITHUB_WORKSPACE"/data/shadow/people_stats.sqlite.gz . && git add -A && git commit -qm "stats $(date -u +%F-%H%M)" && git push -f origin shadow-stats

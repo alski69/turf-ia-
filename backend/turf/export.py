@@ -1,6 +1,6 @@
 """Export JSON statique consommé par la PWA (hébergée gratuitement sur GitHub Pages)."""
 from __future__ import annotations
-import json, pathlib, datetime as dt
+import json, os, pathlib, datetime as dt
 from . import db, engine, config, music, opportunity, expert, outsider, synthese, shoes
 from .features import trainer_context, race_inputs
 
@@ -116,6 +116,12 @@ def export_day(conn, date_iso, out=None, predict=True, main=True):
         res = engine.analyse_race(conn, rid, store=store)
         if res is None:
             continue
+        if store and os.environ.get("TURF_SHADOW_DIR"):          # mode parallèle : enregistre À PART la version « ombre » ; ne modifie rien ici, ne lève jamais
+            try:
+                from . import shadow
+                shadow.record(conn, res, rid)
+            except Exception:
+                pass
         race = res["race"]
         actual = {x["num"]: x["finish_pos"] for x in db.rows(conn, "SELECT num, finish_pos FROM runners WHERE race_id=?", (rid,))}
         pm = {x["num"]: x["tags"] for x in db.rows(conn, "SELECT num, tags FROM post_mortem WHERE race_id=?", (rid,))}

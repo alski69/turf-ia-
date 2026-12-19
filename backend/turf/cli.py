@@ -1,6 +1,6 @@
 """CLI : python -m turf.cli {collect,predict,results,train,export,daily,nightly,backfill,demo}"""
 from __future__ import annotations
-import argparse, datetime as dt, json, logging, sys, time
+import argparse, datetime as dt, json, logging, os, pathlib, sys, time
 from zoneinfo import ZoneInfo
 from . import db, config, engine, export, feedback, training
 
@@ -15,7 +15,7 @@ def target_day():
 
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="turf")
-    ap.add_argument("cmd", choices=["collect", "predict", "results", "train", "export", "daily", "nightly", "evening", "morning", "odds", "zebackfill", "ztlines", "diag", "backtest", "reshoe", "backfill", "replay", "repair", "fixhist", "rehist", "pmuhist", "ridehist", "demo"])
+    ap.add_argument("cmd", choices=["collect", "predict", "results", "train", "export", "daily", "nightly", "evening", "morning", "odds", "zebackfill", "ztlines", "diag", "backtest", "reshoe", "backfill", "replay", "repair", "fixhist", "rehist", "pmuhist", "ridehist", "shadowstats", "shadowreport", "demo"])
     ap.add_argument("--date", default=None)
     ap.add_argument("--days", type=int, default=30)
     ap.add_argument("--no-history", action="store_true")
@@ -120,6 +120,29 @@ def main(argv=None):
         n = rc.execute("SELECT COUNT(*) FROM rides").fetchone()[0]
         print({"rides": n, "jours_restants": left})
         pathlib_p = __import__("pathlib").Path("data/rides_left.txt"); pathlib_p.parent.mkdir(parents=True, exist_ok=True); pathlib_p.write_text(str(left))
+    elif a.cmd == "shadowstats":                 # mode parallèle : met à jour la base rides (jours récents) puis fige l'instantané « statistiques au jour J »
+        from . import rides, shadow
+        rc = rides.connect()
+        yest = dt.date.fromisoformat(TODAY()) - dt.timedelta(days=1)
+        left = rides.run(rc, yest.isoformat(), min(a.days, 30), a.minutes)
+        ok = {r[0] for r in rc.execute("SELECT date FROM rides_days WHERE errors=0")}
+        d = yest
+        while d.isoformat() not in ok and (yest - d).days < 14:
+            d -= dt.timedelta(days=1)
+        if d.isoformat() not in ok:
+            raise SystemExit("aucun jour récent complet : instantané non mis à jour")
+        out = pathlib.Path(os.environ.get("TURF_SHADOW_DIR") or "data/shadow") / "people_stats.sqlite"
+        print({"jours_restants": left, **shadow.build_snapshot(rc, d.isoformat(), out)})
+    elif a.cmd == "shadowreport":                # mode parallèle : rapports de validation (lecture seule) par discipline
+        from . import shadow_report, shadow
+        sd = pathlib.Path(os.environ.get("TURF_SHADOW_DIR") or "data/shadow")
+        outd = pathlib.Path(os.environ.get("TURF_REPORT_DIR") or "data/shadow_report"); outd.mkdir(parents=True, exist_ok=True)
+        rides_p = os.environ.get("TURF_RIDES_DB")
+        rep = shadow_report.build(config.DB_PATH, sd / "shadow.sqlite", rides_p)
+        (outd / "report.json").write_text(json.dumps(rep, ensure_ascii=False, indent=1, default=float))
+        for disc in shadow.DISCS:
+            (outd / f"report_{disc}.md").write_text(shadow_report.render(rep, disc))
+        print({d: (v["n_evaluables"], v["verdict"]) for d, v in rep["disciplines"].items()})
     elif a.cmd == "pmuhist":                     # diagnostic en LECTURE SEULE : le PMU donne-t-il jockey / entraîneur / arrivée pour les courses passées, et jusqu'où ?
         t0 = dt.date.fromisoformat(day)
         for back in (1, 7, 30, 90, 180, 365, 730, 1095, 1460, 1825, 2555, 3650):

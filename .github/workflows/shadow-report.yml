@@ -1,0 +1,37 @@
+name: shadow-report
+# MODE PARALLÈLE — étape 3 : rapport de validation (actuel vs « ombre », mêmes courses, mêmes partants), un par discipline.
+# Lecture seule sur la base de production (branche data) ; n'écrit que sur la branche « shadow-report ».
+on:
+  schedule:
+    - cron: "50 4 * * *"
+  workflow_dispatch:
+permissions: {contents: write}
+concurrency: {group: shadow-report, cancel-in-progress: false}
+jobs:
+  report:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Restaurer (lecture seule) production, ombre et rides
+        run: |
+          mkdir -p data/shadow
+          git fetch origin data && git show FETCH_HEAD:turf.sqlite.gz | gunzip > data/turf.sqlite
+          git fetch origin shadow-data && git show FETCH_HEAD:shadow.sqlite.gz | gunzip > data/shadow/shadow.sqlite
+          git fetch origin rides-data && git show FETCH_HEAD:rides.sqlite.gz | gunzip > data/rides.sqlite
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12", cache: pip, cache-dependency-path: backend/requirements.txt}
+      - run: pip install -r backend/requirements.txt
+      - name: Rapports
+        working-directory: backend
+        env:
+          TURF_DB: "${{ github.workspace }}/data/turf.sqlite"
+          TURF_SHADOW_DIR: "${{ github.workspace }}/data/shadow"
+          TURF_RIDES_DB: "${{ github.workspace }}/data/rides.sqlite"
+          TURF_REPORT_DIR: "${{ github.workspace }}/data/shadow_report"
+        run: python -m turf.cli shadowreport | tee "$GITHUB_WORKSPACE/data/shadow_report/summary.txt"
+      - name: Publier les rapports (branche orpheline shadow-report)
+        run: |
+          git config user.name "turf-bot"; git config user.email "turf-bot@users.noreply.github.com"
+          git worktree add --detach /tmp/dp && cd /tmp/dp && git checkout --orphan shadow-report && git rm -rf . -q
+          cp "$GITHUB_WORKSPACE"/data/shadow_report/* . && git add -A && git commit -qm "rapport $(date -u +%F-%H%M)" && git push -f origin shadow-report

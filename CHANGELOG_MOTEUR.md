@@ -41,3 +41,9 @@ Les chevaux absents depuis plus de 90 jours restent dans le classement, sans mal
 - Contextuel (âge ≤ 3 ans, ≤ 5 courses, forme) : l'absence pénalise moins les 3 ans et les chevaux de ≤ 5 courses (coefficients stables), mais les métriques sont contradictoires (plat : log-loss +0,005 mais n°1 gagnant −1,2 pt, significatif).
 - Verdict : aucune approche n'améliore de façon nette et reproductible toutes les métriques → AUCUN malus déployé. Piste à revalider sur les prochaines périodes : malus progressif en plat/attelé.
 - Infos de préparation (qualifications, engagements, retour d'entraînement) : non disponibles dans nos données.
+
+
+## Mode parallèle jockey / entraîneur (2026-12-19) — AUCUN changement de production
+Ajout de `shadow.py`, `shadow_report.py`, des workflows `shadow-stats` et `shadow-report`, et d'un appel isolé dans `export.export_day`
+(actif seulement si `TURF_SHADOW_DIR` est défini). Les probabilités, classements, poids et variables publiés ne changent pas
+(test : JSON et `predictions` identiques à l'octet près). Détails, définitions et critère de validation : `SHADOW_MODE.md`.

@@ -1313,6 +1313,7 @@ def test_combos_block_counts_only_past_wins_and_flags_shoes(conn, tmp_path):
     assert b["duos"] == []                                              # base non antérieure au jour (as_of = futur) : aucun duo affiché, jamais de fuite
     combos.build(rc, tmp_path / "d.sqlite", as_of="2026-12-20")        # as_of strictement avant le jour : ni le jour même ni le futur
     b2 = combos.analyse(conn, race, rn, res["runners"], path=tmp_path / "d.sqlite")
+    assert all(e["all"]["pod_rate"] >= 0.45 for e in b2["duos"]) and len(b2["duos"]) <= 5
     d1 = {e["num"]: e for e in b2["duos"]}[nums[0]]["all"]
     assert (d1["n"], d1["wins"], d1["podiums"]) == (2, 1, 1)           # 3 courses dont 1 incident écarté
     assert abs(d1["win_smooth"] - (1 + 30 * d1["win_expected"]) / 32) < 1e-9 and d1["win_smooth"] < d1["win_rate"]   # lissage vers le taux normal

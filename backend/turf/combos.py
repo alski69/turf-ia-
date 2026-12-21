@@ -14,6 +14,7 @@ DDL = """CREATE TABLE IF NOT EXISTS combos(kind TEXT, horse_key TEXT, who TEXT, 
 CREATE TABLE IF NOT EXISTS duo(disc TEXT, jk TEXT, tk TEXT, hippo TEXT, n INTEGER, wins INTEGER, podiums INTEGER, ew REAL, ep REAL, PRIMARY KEY(disc, jk, tk, hippo));
 CREATE TABLE IF NOT EXISTS meta(k TEXT PRIMARY KEY, v TEXT);"""
 SAME_DIST = 100
+DUO_MIN_POD, DUO_MAX = 0.45, 5   # affichage du duo entraîneur × jockey : taux de placés (top 3) d'au moins 45 %, 5 partants au plus
 SHRINK_K = 30            # lissage du duo entraîneur × jockey : comme le mode parallèle (équivaut à 30 courses « normales » ajoutées)          # « même distance » = à 100 m près
 
 
@@ -138,6 +139,6 @@ def analyse(conn, race, rows, runners, path=None):
         cands.append(e)
     top = sorted((e for e in cands if e["jockey_here"]),
                  key=lambda e: (-e["jockey_here"]["wins"], -e["jockey_here"]["wins_same_dist"], -e["jockey_here"]["wins"] / max(e["jockey_here"]["n"], 1), e["rank"] or 99))[:3]
-    duos = sorted(duos, key=lambda e: (-e["all"]["pod_smooth"], e["rank"] or 99))[:8]      # tri par taux de placés lissé : un petit échantillon ne passe pas devant un grand
+    duos = sorted((e for e in duos if e["all"]["pod_rate"] >= DUO_MIN_POD), key=lambda e: (-e["all"]["pod_smooth"], e["rank"] or 99))[:DUO_MAX]   # demande : au plus 5, taux de placés ≥ 45 % ; tri par taux lissé
     return {"status": "ok", "as_of": meta.get("as_of"), "hippodrome": race.get("hippodrome"), "distance": dist, "top3": top, "duos": duos,
             "note": "Repères historiques (3 ans, courses antérieures seulement) : ils n'entrent pas dans notre pronostic."}

@@ -163,6 +163,9 @@ def parse_programme(js, date_iso):
         hip = (ru.get("hippodrome") or {})
         hippo = (hip.get("libelleCourt") or hip.get("libelleLong") or "").upper()
         meteo = ru.get("meteo") or {}
+        pays = ru.get("pays") or hip.get("pays") or ru.get("codePays")
+        country = (pays.get("code") if isinstance(pays, dict) else pays)
+        country = str(country).upper() if country else None
         for c in ru.get("courses") or []:
             disc = norm_discipline(c.get("discipline") or c.get("specialite"))
             if not disc:
@@ -173,7 +176,7 @@ def parse_programme(js, date_iso):
             out.append({
                 "race_id": f"{date_iso.replace('-', '')}_R{rnum}_C{c.get('numOrdre') or c.get('numExterne')}",
                 "date": date_iso, "reunion": rnum, "course": c.get("numOrdre") or c.get("numExterne"),
-                "hippodrome": hippo, "name": c.get("libelle"), "discipline": disc, "distance": c.get("distance"),
+                "hippodrome": hippo, "country": country, "name": c.get("libelle"), "discipline": disc, "distance": c.get("distance"),
                 "track_type": c.get("typePiste"), "going": going, "going_score": going_score(going or c.get("typePiste")),
                 "corde": "GAUCHE" if "GAUCHE" in corde.upper() else "DROITE" if "DROITE" in corde.upper() else None,
                 "start_mode": ("AUTOSTART" if "AUTOSTART" in txt else "VOLTE") if disc == "ATTELE" else "NA",

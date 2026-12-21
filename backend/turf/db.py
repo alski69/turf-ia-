@@ -19,6 +19,8 @@ def _migrate(conn):
     """Migrations idempotentes des bases créées avant l'évolution du schéma."""
     if "source" not in {r["name"] for r in conn.execute("PRAGMA table_info(races)")}:
         conn.execute("ALTER TABLE races ADD COLUMN source TEXT")
+    if "country" not in {r["name"] for r in conn.execute("PRAGMA table_info(races)")}:
+        conn.execute("ALTER TABLE races ADD COLUMN country TEXT")        # code pays PMU de l'hippodrome (FRA, ARG, USA...), NULL = inconnu
     cols = {r["name"] for r in conn.execute("PRAGMA table_info(hist_results)")}
     if "name" not in cols:
         conn.execute("ALTER TABLE hist_results ADD COLUMN name TEXT")
@@ -190,3 +192,17 @@ RK_MIN, RK_MAX = 50.0, 130.0      # réduction kilométrique plausible (s/km) ; 
 def sane_rk(v):
     """Une réduction kilométrique hors de [50 ; 130] s/km n'est pas un chrono : traitée comme absente (la donnée brute reste en base)."""
     return v if v is not None and RK_MIN <= v <= RK_MAX else None
+
+
+BILAN_FR_FROM = "2026-12-22"      # à partir de cette date, le Bilan ne compte que les courses françaises (avant : tout, inchangé)
+
+
+BILAN_EXCL_SQL = ("(SELECT race_id FROM races WHERE date>='" + BILAN_FR_FROM +
+                  "' AND ((country IS NOT NULL AND UPPER(country)<>'FRA') OR source='ZETURF'))")
+
+
+def bilan_excluded(conn):
+    """Courses écartées du Bilan : réunions étrangères (pays connu et différent de FRA, ou programme ZEturf seul) datées à partir de BILAN_FR_FROM.
+    Pays inconnu (NULL) = conservée : on n'écarte jamais une course sans preuve qu'elle est étrangère."""
+    return {r[0] for r in conn.execute(
+        "SELECT race_id FROM races WHERE date>=? AND ((country IS NOT NULL AND UPPER(country)<>'FRA') OR source='ZETURF')", (BILAN_FR_FROM,))}

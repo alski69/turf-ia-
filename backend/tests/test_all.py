@@ -1335,3 +1335,27 @@ def test_combos_block_does_not_change_the_prediction_files(conn, tmp_path, monke
     monkeypatch.setattr(combos, "analyse", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("panne")))
     export.export_day(conn, date, out=tmp_path / "c", predict=True)                                    # une panne du bloc ne bloque pas la publication
     assert json.loads((tmp_path / "c" / "races" / f"{rid}.json").read_text())["combos"]["status"] == "error"
+
+
+def test_bilan_counts_only_french_races_from_2026_12_22(conn, tmp_path):
+    from turf import report
+    synthetic.simulate(conn, "PLAT", days=4, races_per_day=2, predict_from=0, start="2026-12-19")
+    conn.execute("UPDATE races SET status='SETTLED'"); conn.commit()
+    ids = [r[0] for r in conn.execute("SELECT race_id FROM races ORDER BY date, race_id")]
+    old = [r[0] for r in conn.execute("SELECT race_id FROM races WHERE date<'2026-12-22'")]
+    new = [r[0] for r in conn.execute("SELECT race_id FROM races WHERE date>='2026-12-22'")]
+    assert old and len(new) >= 2
+    conn.execute("UPDATE races SET country='ARG'"); conn.commit()                       # tout étranger
+    ex = db.bilan_excluded(conn)
+    assert ex == set(new)                                                                # avant le 22/12 : rien n'est écarté
+    conn.execute("UPDATE races SET country='FRA' WHERE race_id=?", (new[0],))
+    conn.execute("UPDATE races SET country=NULL WHERE race_id=?", (new[1],)); conn.commit()
+    assert db.bilan_excluded(conn) == set(new[2:])                                       # FRA et pays inconnu conservés
+    out = report.build(conn)                                                             # ne plante pas, filtre appliqué
+    assert isinstance(out["disciplines"], dict)
+    n_all = conn.execute("SELECT COUNT(*) FROM race_metrics").fetchone()[0]
+    n_rep = sum(d["races_scored"] for d in out["disciplines"].values())
+    assert n_rep == n_all - conn.execute("SELECT COUNT(*) FROM race_metrics WHERE race_id IN %s" % db.BILAN_EXCL_SQL).fetchone()[0]
+    p = pmu.parse_programme({"programme": {"reunions": [{"numOfficiel": 1, "pays": {"code": "arg"}, "hippodrome": {"libelleCourt": "X"},
+         "courses": [{"numOrdre": 1, "discipline": "PLAT", "distance": 1400}]}]}}, "2026-12-22")
+    assert p[0]["country"] == "ARG"

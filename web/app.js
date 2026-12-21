@@ -478,7 +478,7 @@ function horseImpl(id, num) {
 function bilan(app) {
   const s = state.stats;
   if (!s || !Object.keys(s.per_discipline).length) { app.innerHTML = '<div class="card">Les statistiques de réussite apparaîtront après les premières courses pronostiquées puis terminées (uniquement de vrais pronostics).</div>' + learningCards(); return; }
-  app.innerHTML = Object.entries(s.per_discipline).map(([d, m]) => `<div class="card"><b>${LABEL[d]}</b> <span class="mut">(${m.races} courses)</span>
+  app.innerHTML = '<div class="mut" style="margin:6px 4px">Depuis le 22 décembre 2026, ces statistiques ne comptent que les courses françaises (les courses antérieures restent comptées telles quelles).</div>' + Object.entries(s.per_discipline).map(([d, m]) => `<div class="card"><b>${LABEL[d]}</b> <span class="mut">(${m.races} courses)</span>
     <table><tr><td>Gagnant n°1 du pronostic</td><td><b>${pct(m.winner_is_top1)}</b></td></tr>
     <tr><td>Gagnant dans nos 3 premiers</td><td><b>${pct(m.winner_in_top3)}</b></td></tr>
     <tr><td>Rang moyen du gagnant</td><td>${m.avg_winner_rank}</td></tr>

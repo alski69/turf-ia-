@@ -243,7 +243,7 @@ def real_race_ids(conn):
 
 def export_stats(conn, out=None):
     out = pathlib.Path(out or config.EXPORT_DIR)
-    real = real_race_ids(conn)
+    real = real_race_ids(conn) - db.bilan_excluded(conn)     # Bilan : courses françaises uniquement à partir du 22/12/2026
     per = {}
     for disc in config.DISCIPLINES:
         m = [x for x in db.rows(conn, "SELECT * FROM race_metrics WHERE discipline=? ORDER BY date DESC LIMIT 300", (disc,)) if x["race_id"] in real]
@@ -265,7 +265,12 @@ def export_stats(conn, out=None):
         if x["race_id"] in real:
             b = bins.setdefault(int(min(x["c"] or 0, 79.9) / 10) * 10, [0, 0]); b[0] += 1; b[1] += x["f"] <= 3
     cal = [{"bin": k, "n": v[0], "hit": v[1] / v[0]} for k, v in sorted(bins.items())]
-    tags = db.rows(conn, """SELECT tags, COUNT(*) n FROM post_mortem WHERE tags<>'' GROUP BY tags ORDER BY n DESC LIMIT 12""")
+    excl = db.bilan_excluded(conn)
+    tags = [x for x in db.rows(conn, """SELECT pm.tags, pm.race_id FROM post_mortem pm WHERE pm.tags<>''""") if x["race_id"] not in excl]
+    cnt = {}
+    for x in tags:
+        cnt[x["tags"]] = cnt.get(x["tags"], 0) + 1
+    tags = [{"tags": k, "n": v} for k, v in sorted(cnt.items(), key=lambda t: -t[1])[:12]]
     from . import report
     export_memory(conn, out)
     _write(out / "learning.json", report.build(conn))

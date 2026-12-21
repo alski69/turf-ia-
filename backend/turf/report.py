@@ -40,7 +40,8 @@ def leak_check(conn, disc, last=600):
 def build(conn):
     out = {"disciplines": {}, "events": db.get_state(conn, "GLOBAL", "events", [])}
     for disc in config.DISCIPLINES:
-        m = db.rows(conn, "SELECT * FROM race_metrics WHERE discipline=? ORDER BY date DESC, race_id DESC LIMIT 400", (disc,))
+        m = db.rows(conn, "SELECT * FROM race_metrics WHERE discipline=? AND race_id NOT IN " + db.BILAN_EXCL_SQL +
+                    " ORDER BY date DESC, race_id DESC LIMIT 400", (disc,))
         if not m:
             continue
         recent, prev = m[:50], m[50:100]
@@ -54,10 +55,10 @@ def build(conn):
                         "text": f"{LABELS.get(k, k)} : {'renforcé' if d > 0 else 'réduit'} ({w0[k]:.2f} → {w[k]:.2f})"}
                        for d, k in drift if abs(d) >= 0.01]
         causes = db.rows(conn, """SELECT pm.tags, COUNT(*) n FROM post_mortem pm JOIN races r USING(race_id)
-                                  WHERE r.discipline=? AND pm.tags<>'' GROUP BY pm.tags ORDER BY n DESC LIMIT 6""", (disc,))
+                                  WHERE r.discipline=? AND pm.tags<>'' AND r.race_id NOT IN """ + db.BILAN_EXCL_SQL + """ GROUP BY pm.tags ORDER BY n DESC LIMIT 6""", (disc,))
         misses = db.rows(conn, """SELECT r.date, r.hippodrome, ru.name, pm.pred_rank, pm.actual_pos, pm.tags, pm.note
                                   FROM post_mortem pm JOIN races r USING(race_id) JOIN runners ru USING(race_id, num)
-                                  WHERE r.discipline=? AND ((pm.pred_rank<=3 AND (pm.actual_pos IS NULL OR pm.actual_pos>8))
+                                  WHERE r.discipline=? AND r.race_id NOT IN """ + db.BILAN_EXCL_SQL + """ AND ((pm.pred_rank<=3 AND (pm.actual_pos IS NULL OR pm.actual_pos>8))
                                   OR (pm.actual_pos<=3 AND pm.pred_rank>=8)) ORDER BY r.date DESC LIMIT 6""", (disc,))
         lk = leak_check(conn, disc)
         if lk and lk["suspect"]:

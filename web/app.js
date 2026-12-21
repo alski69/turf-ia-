@@ -320,7 +320,7 @@ function outsiderBlock(r) {
 // ------------------------------------------------------------------ repères cheval × jockey × entraîneur × hippodrome (info seulement : n'entre pas dans le pronostic)
 function comboBlock(r) {
   const c = r.combos;
-  if (!c || c.status !== "ok" || !((c.top3 || []).length || (c.others || []).length)) return "";
+  if (!c || c.status !== "ok" || !((c.top3 || []).length || (c.duos || []).length)) return "";
   const dfr = d => d ? d.split("-").reverse().join("/") : "";
   const pl = (n, w) => n + " " + w + (n > 1 ? "s" : "");
   const who = r.discipline === "ATTELE" ? "driver" : "jockey";
@@ -341,11 +341,17 @@ function comboBlock(r) {
       <div>🏆 ${pl(j.wins, "victoire")} sur ${pl(j.n, "course")} ici avec ${esc(e.jockey || who)}${j.last_win ? ` <span class="mut">(dernière le ${dfr(j.last_win)}${j.last_win_dist ? ", " + j.last_win_dist + " m" : ""}${j.wins_same_dist ? " · même distance qu'aujourd'hui" : ""})</span>` : ""}</div>
       ${tr(e)}${h && h.wins > j.wins ? `<div class="mut">Tous ${who}s confondus ici : ${pl(h.wins, "victoire")} sur ${pl(h.n, "course")}</div>` : ""}${shoeLine(e)}</div>`;
   }).join("");
-  const oth = (c.others || []).map(e => `<div class="pk">${head(e)}
-      ${e.trainer_here ? tr(e) : ""}${e.any_jockey_here ? `<div class="mut">Déjà gagné ici (${pl(e.any_jockey_here.wins, "victoire")} sur ${pl(e.any_jockey_here.n, "course")}), mais pas avec ${esc(e.jockey || "ce " + who)}</div>` : ""}${shoeLine(e)}</div>`).join("");
+  const P = v => (v * 100).toFixed(0) + " %";
+  const rate = (lbl, r) => `${lbl} : <b>${pl(r.n, "course")}</b> · victoires ${r.wins} = <b>${P(r.win_rate)}</b> <span class="mut">(lissé ${P(r.win_smooth)} · normal ${P(r.win_expected)})</span><br>placés ${r.podiums} = <b>${P(r.pod_rate)}</b> <span class="mut">(lissé ${P(r.pod_smooth)} · normal ${P(r.pod_expected)})</span>`;
+  const duo = (c.duos || []).map(e => `<div class="pk">${head(e)}
+      <div class="mut">${esc(e.trainer || "")} (entraîneur) × ${esc(e.jockey || "")}</div>
+      <div>${rate("Ensemble", e.all)}</div>${e.here ? `<div>${rate("À " + esc(r.hippodrome || "cet hippodrome"), e.here)}</div>` : ""}
+      ${e.all.n < 10 ? '<div class="mut">⚠️ Peu de courses ensemble : à prendre avec prudence.</div>' : ""}</div>`).join("");
   return `<div class="vsbox cmb"><b>🏇 Déjà gagné ici avec le ${who} du jour <span class="mut">(3 meilleures chances)</span></b>
     ${top || '<div class="mut">Aucun partant n\'a déjà gagné à ' + esc(r.hippodrome || "cet hippodrome") + " avec son " + who + " du jour.</div>"}
-    ${oth ? `<details><summary>Autres repères (entraîneur, hippodrome)</summary>${oth}</details>` : ""}
+    <hr><b>🤝 Statistiques entraîneur × jockey du jour <span class="mut">(3 ans, même discipline, sans incidents)</span></b>
+    ${duo || '<div class="mut">Duos entraîneur × jockey : pas encore de données pour cette course.</div>'}
+    <div class="mut">Lissé = tient compte du nombre de courses (peu de courses : ramené vers le taux normal). Normal = ce que ferait un partant moyen de ces courses. Pourcentages historiques du duo, pas une probabilité de gagner aujourd'hui.</div>
     <div class="mut">Repères historiques sur 3 ans (courses antérieures seulement) : ils n'entrent pas dans notre pronostic.</div></div>`;
 }
 function oppBlock(r, full) {

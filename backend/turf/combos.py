@@ -11,20 +11,27 @@ from . import db, shoes
 from .shadow import nkey
 
 DDL = """CREATE TABLE IF NOT EXISTS combos(kind TEXT, horse_key TEXT, who TEXT, hippo TEXT, rides_json TEXT, PRIMARY KEY(kind, horse_key, who, hippo));
+CREATE TABLE IF NOT EXISTS duo(disc TEXT, jk TEXT, tk TEXT, hippo TEXT, n INTEGER, wins INTEGER, podiums INTEGER, ew REAL, ep REAL, PRIMARY KEY(disc, jk, tk, hippo));
 CREATE TABLE IF NOT EXISTS meta(k TEXT PRIMARY KEY, v TEXT);"""
-SAME_DIST = 100          # « même distance » = à 100 m près
+SAME_DIST = 100
+SHRINK_K = 30            # lissage du duo entraîneur × jockey : comme le mode parallèle (équivaut à 30 courses « normales » ajoutées)          # « même distance » = à 100 m près
 
 
 def build(rides_conn, out_path, as_of=None):
     """kind J = (cheval, jockey, hippodrome), T = (cheval, entraîneur, hippodrome), H = (cheval, hippodrome, tous jockeys). Seules les combinaisons
     comptant au moins une victoire sont gardées, avec TOUTES leurs courses (date, place, distance, incident) pour compter exactement avant une date donnée."""
     acc = {}
-    q = """SELECT date, horse_key, jockey, trainer, hippodrome, distance, place, code FROM rides
+    duo = {}
+    q = """SELECT date, horse_key, jockey, trainer, hippodrome, distance, place, code, discipline, n_partants FROM rides
            WHERE status='PARTANT' AND n_partants>=3 AND horse_key IS NOT NULL AND horse_key!='' AND hippodrome IS NOT NULL
            AND discipline IN ('PLAT','ATTELE','MONTE','OBSTACLE')""" + (" AND date<=?" if as_of else "")
-    for d, hk, j, t, hip, dist, place, code in rides_conn.execute(q, (as_of,) if as_of else ()):
+    for d, hk, j, t, hip, dist, place, code, disc, npart in rides_conn.execute(q, (as_of,) if as_of else ()):
         hp = db.hippo_key(hip)
         inc = 1 if (place is None and (code or "OK") != "OK") else 0
+        if not inc and nkey(j) and nkey(t):          # duo entraîneur × jockey : sans incident ; « attendu » = ce que ferait un partant moyen de ces courses
+            for h in ("", hp):
+                a = duo.setdefault((disc, nkey(j), nkey(t), h), [0, 0, 0, 0.0, 0.0])
+                a[0] += 1; a[1] += place == 1; a[2] += bool(place and place <= 3); a[3] += 1 / npart; a[4] += min(1, 3 / npart)
         r = [d, place or 0, dist or 0, inc, j or ""]
         jk, tk = nkey(j), nkey(t)
         for kind, who in (("J", jk), ("T", tk), ("H", "")):
@@ -42,8 +49,9 @@ def build(rides_conn, out_path, as_of=None):
         if any(x[1] == 1 for x in rs):
             c.execute("INSERT INTO combos VALUES(?,?,?,?,?)", (kind, hk, who, hp, json.dumps(rs, separators=(",", ":"))))
             kept += 1
+    c.executemany("INSERT INTO duo VALUES(?,?,?,?,?,?,?,?,?)", [(*k, *v) for k, v in duo.items()])
     last = max((x[0] for rs in acc.values() for x in rs), default=None)
-    meta = {"as_of": as_of or last, "rows": kept, "built_at": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")}
+    meta = {"as_of": as_of or last, "rows": kept, "duos": len(duo), "built_at": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")}
     c.executemany("INSERT INTO meta VALUES(?,?)", [(k, json.dumps(v)) for k, v in meta.items()])
     c.commit(); c.close()
     return meta
@@ -58,6 +66,24 @@ def _stats(rides_json, before, dist):
             "last_win": max((w[0] for w in wins), default=None),
             "wins_same_dist": sum(1 for w in wins if dist and w[2] and abs(w[2] - dist) <= SAME_DIST),
             "last_win_dist": next((w[2] for w in sorted(wins, reverse=True)[:1]), None)}
+
+
+def _rates(row):
+    n, w, p, ew, ep = row
+    kw, kp = ew / n, ep / n                      # taux « normal » d'un partant moyen de ces courses
+    return {"n": n, "wins": w, "podiums": p, "win_rate": w / n, "pod_rate": p / n, "win_expected": kw, "pod_expected": kp,
+            "win_smooth": (w + SHRINK_K * kw) / (n + SHRINK_K), "pod_smooth": (p + SHRINK_K * kp) / (n + SHRINK_K)}
+
+
+def _duo(c, disc, jk, tk, hp, as_of, day):
+    """Statistiques du duo entraîneur × jockey du jour (même discipline, 3 ans, sans incidents), au total et à cet hippodrome.
+    Taux lissé = (réussites + 30 × taux normal) / (courses + 30). None si le duo est inconnu ou si la base n'est pas strictement antérieure au jour."""
+    if not (jk and tk and disc and as_of and as_of < day):
+        return None
+    got = {h: c.execute("SELECT n,wins,podiums,ew,ep FROM duo WHERE disc=? AND jk=? AND tk=? AND hippo=?", (disc, jk, tk, h)).fetchone() for h in ("", hp)}
+    if not got[""]:
+        return None
+    return {"all": _rates(got[""]), "here": _rates(got[hp]) if got[hp] else None}
 
 
 def _past_win_shoes(conn, horse_key, hippo, before, jockey_key=None):
@@ -81,13 +107,17 @@ def analyse(conn, race, rows, runners, path=None):
     trot = race.get("discipline") in ("ATTELE", "MONTE")
     info = {r["num"]: r for r in rows}
     get = lambda kind, hk, who: (c.execute("SELECT rides_json FROM combos WHERE kind=? AND horse_key=? AND who=? AND hippo=?", (kind, hk, who, hp)).fetchone() or [None])[0]
-    cands = []
+    cands, duos = [], []
     for d in runners:
         x = info.get(d["num"]) or {}
         hk = x.get("horse_key")
         if not hk:
             continue
         jk, tk = nkey(x.get("jockey")), nkey(x.get("trainer"))
+        du = _duo(c, race.get("discipline"), jk, tk, hp, meta.get("as_of"), day)
+        if du:
+            duos.append({"num": d["num"], "name": d.get("name"), "odds": d.get("odds"), "rank": d.get("rank"),
+                         "jockey": x.get("jockey"), "trainer": x.get("trainer"), **du})
         sj = _stats(get("J", hk, jk), day, dist) if jk and get("J", hk, jk) else None
         st = _stats(get("T", hk, tk), day, dist) if tk and get("T", hk, tk) else None
         sh = _stats(get("H", hk, ""), day, dist) if get("H", hk, "") else None
@@ -108,8 +138,6 @@ def analyse(conn, race, rows, runners, path=None):
         cands.append(e)
     top = sorted((e for e in cands if e["jockey_here"]),
                  key=lambda e: (-e["jockey_here"]["wins"], -e["jockey_here"]["wins_same_dist"], -e["jockey_here"]["wins"] / max(e["jockey_here"]["n"], 1), e["rank"] or 99))[:3]
-    ids = {e["num"] for e in top}
-    others = sorted((e for e in cands if e["num"] not in ids),
-                    key=lambda e: (-(2 * (e["trainer_here"] or {}).get("wins", 0) + (e["any_jockey_here"] or {}).get("wins", 0)), e["rank"] or 99))[:5]
-    return {"status": "ok", "as_of": meta.get("as_of"), "hippodrome": race.get("hippodrome"), "distance": dist, "top3": top, "others": others,
+    duos = sorted(duos, key=lambda e: (-e["all"]["pod_smooth"], e["rank"] or 99))[:8]      # tri par taux de placés lissé : un petit échantillon ne passe pas devant un grand
+    return {"status": "ok", "as_of": meta.get("as_of"), "hippodrome": race.get("hippodrome"), "distance": dist, "top3": top, "duos": duos,
             "note": "Repères historiques (3 ans, courses antérieures seulement) : ils n'entrent pas dans notre pronostic."}

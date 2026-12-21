@@ -1310,7 +1310,13 @@ def test_combos_block_counts_only_past_wins_and_flags_shoes(conn, tmp_path):
     assert b["top3"][0]["trainer_here"]["wins"] == 1 and b["top3"][0]["any_jockey_here"]["wins"] == 1
     sh = b["top3"][0]["shoe"]
     assert sh["today"] == "D4" and sh["at_win"] == "FERRE" and sh["at_win_label"] == "ferré"          # déferré aujourd'hui, ferré lors de la victoire
-    assert [e["num"] for e in b["others"]] == [nums[1]] and b["others"][0]["jockey_here"] is None    # déjà gagné ici mais avec un autre jockey
+    assert b["duos"] == []                                              # base non antérieure au jour (as_of = futur) : aucun duo affiché, jamais de fuite
+    combos.build(rc, tmp_path / "d.sqlite", as_of="2026-12-20")        # as_of strictement avant le jour : ni le jour même ni le futur
+    b2 = combos.analyse(conn, race, rn, res["runners"], path=tmp_path / "d.sqlite")
+    d1 = {e["num"]: e for e in b2["duos"]}[nums[0]]["all"]
+    assert (d1["n"], d1["wins"], d1["podiums"]) == (2, 1, 1)           # 3 courses dont 1 incident écarté
+    assert abs(d1["win_smooth"] - (1 + 30 * d1["win_expected"]) / 32) < 1e-9 and d1["win_smooth"] < d1["win_rate"]   # lissage vers le taux normal
+    assert {e["num"]: e for e in b2["duos"]}[nums[0]]["here"]["n"] == 2
     assert combos.analyse(conn, race, rn, res["runners"], path=tmp_path / "absent.sqlite") == {"status": "absent"}
     snap = json.dumps(res["runners"], default=str)
     combos.analyse(conn, race, rn, res["runners"], path=tmp_path / "c.sqlite")

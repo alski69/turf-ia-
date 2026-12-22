@@ -1,4 +1,4 @@
-"""Courses absentes du PMU (ex. des courses de Son Pardo), pour la seule case « cheval + driver sur cet hippodrome ».
+"""Courses hors PMU (ex. à Son Pardo) et anciennes ferrures des courses PMU, pour la seule case « cheval + driver sur cet hippodrome ».
 
 Base SÉPARÉE (data/horspmu.sqlite) : ni la base de production, ni l'historique des lignes, ni les pronostics ne la lisent.
 Source : les pages publiques ZEturf déjà utilisées par collect/zeturf.py (mêmes pages, même pause entre deux appels).
@@ -61,7 +61,7 @@ def same_driver(a, b):
 
 
 def rides_for(path, horse_key, hippo, before, jockey):
-    """Courses hors PMU de ce cheval, sur cette piste, avec ce driver, avant `before` : [(date, place, ferrure)]. Base absente : liste vide."""
+    """Courses ZEturf de ce cheval, sur cette piste, avec ce driver, avant `before` : [(date, place, ferrure)]. Base absente : liste vide."""
     if not path or not pathlib.Path(path).exists():
         return []
     c = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
@@ -72,17 +72,15 @@ def rides_for(path, horse_key, hippo, before, jockey):
     return [(d, p, s) for d, p, s, j in rows if same_driver(jockey, j)]
 
 
-def _pmu_known(rides_conn, day):
-    """Pistes que le PMU couvre parfois (les seules utiles) et courses déjà fournies par le PMU ce jour-là (inutile de les relire)."""
-    tracks = {db.hippo_key(r[0]) for r in rides_conn.execute("SELECT DISTINCT hippodrome FROM rides_races") if r[0]}
-    have = {(db.hippo_key(h), c) for h, c in rides_conn.execute("SELECT hippodrome, course FROM rides_races WHERE date=?", (day,))}
-    return tracks, have
+def _pmu_tracks(rides_conn):
+    """Pistes que le PMU couvre parfois : les seules utiles à la case."""
+    return {db.hippo_key(r[0]) for r in rides_conn.execute("SELECT DISTINCT hippodrome FROM rides_races") if r[0]}
 
 
 def collect_day(conn, rides_conn, day, get, deadline=None):
-    """Lit les courses terminées d'un jour que le PMU n'a pas. Retourne (courses lues, jour complet ?)."""
+    """Lit les courses terminées d'un jour (aussi celles du PMU : seul ZEturf donne leur ancienne ferrure). Retourne (courses lues, jour complet ?)."""
     from .collect import zeturf as Z
-    tracks, have = _pmu_known(rides_conn, day)
+    tracks = _pmu_tracks(rides_conn)
     html = get(f"/fr/resultats-et-rapports-du-jour/{day}")
     meetings = Z.parse_reunions(html, day)
     if not meetings:
@@ -101,8 +99,6 @@ def collect_day(conn, rides_conn, day, get, deadline=None):
             log.warning("%s R%s : %s", day, r, e); ok = False
             continue
         for course, path in sorted(links.items()):
-            if (db.hippo_key(slug), course) in have:
-                continue
             try:
                 parsed = Z.parse_race(get(path), day, r, course)
             except Exception as e:
@@ -112,9 +108,10 @@ def collect_day(conn, rides_conn, day, get, deadline=None):
                 continue
             meta, runners, arrival = parsed
             pos = {num: i + 1 for i, num in enumerate(arrival)}
+            icons = any(x["shoes"] not in (None, "FERRE") for x in runners)   # aucune icône sur la page : ferrure inconnue, jamais « ferré » au doute
             conn.executemany("INSERT OR REPLACE INTO zrides VALUES(?,?,?,?,?,?,?,?,?,?)",
                              [(day, db.hippo_key(slug), r, course, meta["discipline"], meta["distance"], x["horse_key"], x["jockey"],
-                               pos.get(x["num"]), x["shoes"]) for x in runners])
+                               pos.get(x["num"]), x["shoes"] if icons else None) for x in runners])
             n += 1
         conn.commit()
     return n, ok

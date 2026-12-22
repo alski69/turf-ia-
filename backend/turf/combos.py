@@ -103,7 +103,7 @@ def _placed_shoes(conn, horse_key, hippo, before, jockey_key, extra=()):
            WHERE r.horse_key=? AND r.finish_pos BETWEEN 1 AND 3 AND r.status='PARTANT' AND ra.date<? ORDER BY ra.date DESC"""
     ours = [shoes.d_part(r["shoes"]) != "FERRE" for r in conn.execute(q, (horse_key, before))
             if r["shoes"] and db.hippo_key(r["hippodrome"]) == hippo and nkey(r["jockey"]) == jockey_key]
-    return ours + [shoes.d_part(s) != "FERRE" for _, p, s in extra if s and p and p <= 3]        # places hors PMU
+    return ours + [shoes.d_part(s) != "FERRE" for _, p, s in extra if s and p and p <= 3]        # places lues sur ZEturf
 
 
 def analyse(conn, race, rows, runners, path=None):
@@ -135,14 +135,15 @@ def analyse(conn, race, rows, runners, path=None):
         # case « cheval + jockey ici » : courses PMU + courses hors PMU (base à part ; jamais deux fois la même date)
         mine = get("J", hk, jk) if jk else None
         known = {r[0] for r in json.loads(mine)} if mine else set()
-        extra = [e for e in horspmu.rides_for(os.environ.get("TURF_HORSPMU"), hk, hp, day, x.get("jockey")) if e[0] not in known]
+        zt = horspmu.rides_for(os.environ.get("TURF_HORSPMU"), hk, hp, day, x.get("jockey"))
+        extra = [e for e in zt if e[0] not in known]            # pour le compte ; pour la ferrure, toutes les dates (zt) servent
         tk_ = dict(sj or {"n": 0, "wins": 0, "podiums": 0})
         tk_["n"] += len(extra)
         tk_["wins"] += sum(1 for _, p, _s in extra if p == 1)
         tk_["podiums"] += sum(1 for _, p, _s in extra if p and p <= 3)
         if tk_["podiums"]:                                      # déjà placé ensemble sur cette piste
             today = x.get("shoes") if trot else None
-            past = _placed_shoes(conn, hk, hp, day, jk, extra) if today else []
+            past = _placed_shoes(conn, hk, hp, day, jk, zt) if today else []
             deferred = shoes.d_part(today) != "FERRE" if today else False
         if tk_["podiums"] and not (today and not deferred and past and all(past)):   # bien fait ici seulement déferré, ferré aujourd'hui : écarté
             track.append({"num": d["num"], "name": d.get("name"), "odds": d.get("odds"), "rank": d.get("rank"), "jockey": x.get("jockey"),

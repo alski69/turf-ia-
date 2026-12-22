@@ -15,7 +15,7 @@ def target_day():
 
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="turf")
-    ap.add_argument("cmd", choices=["collect", "predict", "results", "train", "export", "daily", "nightly", "evening", "morning", "odds", "zebackfill", "ztlines", "diag", "backtest", "reshoe", "backfill", "replay", "repair", "fixhist", "rehist", "pmuhist", "ridehist", "shadowstats", "shadowreport", "demo"])
+    ap.add_argument("cmd", choices=["collect", "predict", "results", "train", "export", "daily", "nightly", "evening", "morning", "odds", "zebackfill", "ztlines", "diag", "backtest", "reshoe", "backfill", "replay", "repair", "fixhist", "rehist", "pmuhist", "ridehist", "shadowstats", "shadowreport", "horspmu", "demo"])
     ap.add_argument("--date", default=None)
     ap.add_argument("--days", type=int, default=30)
     ap.add_argument("--no-history", action="store_true")
@@ -120,6 +120,9 @@ def main(argv=None):
         n = rc.execute("SELECT COUNT(*) FROM rides").fetchone()[0]
         print({"rides": n, "jours_restants": left})
         pathlib_p = __import__("pathlib").Path("data/rides_left.txt"); pathlib_p.parent.mkdir(parents=True, exist_ok=True); pathlib_p.write_text(str(left))
+    elif a.cmd == "horspmu":                     # courses hors PMU pour la seule case cheval + driver (base SÉPARÉE horspmu.sqlite)
+        from . import rides, horspmu
+        print(horspmu.run(horspmu.connect(), rides.connect(), a.minutes))
     elif a.cmd == "shadowstats":                 # mode parallèle : met à jour la base rides (jours récents) puis fige l'instantané « statistiques au jour J »
         from . import rides, shadow
         rc = rides.connect()

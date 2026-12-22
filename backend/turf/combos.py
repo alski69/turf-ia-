@@ -7,7 +7,7 @@ Ferrure (trot) : ferrure du jour (+ changement par rapport à la dernière cours
 courses enregistrées (la base PMU historique ne la fournit pas) — sinon « non disponible », jamais déduite."""
 from __future__ import annotations
 import datetime as dt, json, os, pathlib, sqlite3
-from . import db, shoes
+from . import db, horspmu, shoes
 from .shadow import nkey
 
 DDL = """CREATE TABLE IF NOT EXISTS combos(kind TEXT, horse_key TEXT, who TEXT, hippo TEXT, rides_json TEXT, PRIMARY KEY(kind, horse_key, who, hippo));
@@ -47,7 +47,7 @@ def build(rides_conn, out_path, as_of=None):
     c.executescript(DDL)
     kept = 0
     for (kind, hk, who, hp), rs in acc.items():
-        if any(x[1] == 1 for x in rs) or (kind == "J" and any(0 < x[1] <= 3 for x in rs)):   # J : aussi les placés (case cheval + jockey ici)
+        if kind == "J" or any(x[1] == 1 for x in rs):   # J : tout est gardé (case cheval + jockey ici : un placé hors PMU doit pouvoir s'ajouter au compte exact)
             c.execute("INSERT INTO combos VALUES(?,?,?,?,?)", (kind, hk, who, hp, json.dumps(rs, separators=(",", ":"))))
             kept += 1
     c.executemany("INSERT INTO duo VALUES(?,?,?,?,?,?,?,?,?)", [(*k, *v) for k, v in duo.items()])
@@ -96,13 +96,14 @@ def _past_win_shoes(conn, horse_key, hippo, before, jockey_key=None):
     return None
 
 
-def _placed_shoes(conn, horse_key, hippo, before, jockey_key):
+def _placed_shoes(conn, horse_key, hippo, before, jockey_key, extra=()):
     """Déferré (True/False) à chaque course où le cheval a été placé (top 3) ICI avec CE jockey, d'après nos propres données ; la plus récente d'abord.
     Liste vide si aucune de ces courses n'a de ferrure connue. Le plaqué seul compte comme « pas déferré »."""
     q = """SELECT r.shoes, r.jockey, ra.hippodrome FROM runners r JOIN races ra ON ra.race_id=r.race_id
            WHERE r.horse_key=? AND r.finish_pos BETWEEN 1 AND 3 AND r.status='PARTANT' AND ra.date<? ORDER BY ra.date DESC"""
-    return [shoes.d_part(r["shoes"]) != "FERRE" for r in conn.execute(q, (horse_key, before))
+    ours = [shoes.d_part(r["shoes"]) != "FERRE" for r in conn.execute(q, (horse_key, before))
             if r["shoes"] and db.hippo_key(r["hippodrome"]) == hippo and nkey(r["jockey"]) == jockey_key]
+    return ours + [shoes.d_part(s) != "FERRE" for _, p, s in extra if s and p and p <= 3]        # places hors PMU
 
 
 def analyse(conn, race, rows, runners, path=None):
@@ -131,13 +132,21 @@ def analyse(conn, race, rows, runners, path=None):
         sj = _stats(get("J", hk, jk), day, dist) if jk and get("J", hk, jk) else None
         st = _stats(get("T", hk, tk), day, dist) if tk and get("T", hk, tk) else None
         sh = _stats(get("H", hk, ""), day, dist) if get("H", hk, "") else None
-        if sj and sj["podiums"]:                                # case « cheval + jockey ici » : déjà placé ensemble sur cette piste
+        # case « cheval + jockey ici » : courses PMU + courses hors PMU (base à part ; jamais deux fois la même date)
+        mine = get("J", hk, jk) if jk else None
+        known = {r[0] for r in json.loads(mine)} if mine else set()
+        extra = [e for e in horspmu.rides_for(os.environ.get("TURF_HORSPMU"), hk, hp, day, x.get("jockey")) if e[0] not in known]
+        tk_ = dict(sj or {"n": 0, "wins": 0, "podiums": 0})
+        tk_["n"] += len(extra)
+        tk_["wins"] += sum(1 for _, p, _s in extra if p == 1)
+        tk_["podiums"] += sum(1 for _, p, _s in extra if p and p <= 3)
+        if tk_["podiums"]:                                      # déjà placé ensemble sur cette piste
             today = x.get("shoes") if trot else None
-            past = _placed_shoes(conn, hk, hp, day, jk) if today else []
+            past = _placed_shoes(conn, hk, hp, day, jk, extra) if today else []
             deferred = shoes.d_part(today) != "FERRE" if today else False
-        if sj and sj["podiums"] and not (today and not deferred and past and all(past)):   # bien fait ici seulement déferré, ferré aujourd'hui : écarté
+        if tk_["podiums"] and not (today and not deferred and past and all(past)):   # bien fait ici seulement déferré, ferré aujourd'hui : écarté
             track.append({"num": d["num"], "name": d.get("name"), "odds": d.get("odds"), "rank": d.get("rank"), "jockey": x.get("jockey"),
-                          "n": sj["n"], "wins": sj["wins"], "podiums": sj["podiums"],
+                          "n": tk_["n"], "wins": tk_["wins"], "podiums": tk_["podiums"],
                           "priority": bool(deferred and past and not any(past)),     # bien fait ici ferré, déferré aujourd'hui : toujours en tête
                           "shoe": {"today": today, "today_label": shoes.label(today), "change": d.get("shoe_change"),
                                    "past_known": bool(past)} if today else None})

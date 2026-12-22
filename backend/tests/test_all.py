@@ -1320,6 +1320,19 @@ def test_combos_block_counts_only_past_wins_and_flags_shoes(conn, tmp_path):
     conn.execute("UPDATE runners SET shoes='D4' WHERE race_id=? AND num=?", (rid, nums[0]))
     race3, rn3 = race_inputs(conn, rid)
     assert combos.analyse(conn, race3, rn3, res["runners"], path=tmp_path / "c.sqlite")["track"][0]["priority"] is True
+    hp_db = tmp_path / "h.sqlite"                                              # une place hors PMU s'ajoute au compte, une date déjà PMU jamais deux fois
+    from turf import horspmu
+    zc = horspmu.connect(hp_db)
+    zc.executemany("INSERT INTO zrides VALUES(?,?,?,?,?,?,?,?,?,?)", [(d, "VINCENNES", 1, 1, "ATTELE", 2700, hk[nums[0]], "Martin Dupont Ant.", 3, "FERRE")
+                                                                    for d in ("2026-05-15", "2026-06-01")])
+    zc.commit()
+    import os
+    os.environ["TURF_HORSPMU"] = str(hp_db)
+    try:
+        t2 = combos.analyse(conn, race, rn, res["runners"], path=tmp_path / "c.sqlite")["track"][0]
+    finally:
+        del os.environ["TURF_HORSPMU"]
+    assert (t2["n"], t2["podiums"], t2["wins"]) == (3, 2, 1)
     assert b["duos"] == []                                              # base non antérieure au jour (as_of = futur) : aucun duo affiché, jamais de fuite
     combos.build(rc, tmp_path / "d.sqlite", as_of="2026-12-20")        # as_of strictement avant le jour : ni le jour même ni le futur
     b2 = combos.analyse(conn, race, rn, res["runners"], path=tmp_path / "d.sqlite")
@@ -1376,3 +1389,33 @@ def test_bilan_counts_only_french_races_from_2026_12_22(conn, tmp_path):
     p = pmu.parse_programme({"programme": {"reunions": [{"numOfficiel": 1, "pays": {"code": "arg"}, "hippodrome": {"libelleCourt": "X"},
          "courses": [{"numOrdre": 1, "discipline": "PLAT", "distance": 1400}]}]}}, "2026-12-22")
     assert p[0]["country"] == "ARG"
+
+
+def test_horspmu_same_driver_is_strict():
+    from turf.horspmu import same_driver
+    assert same_driver("J. BENNASAR R.", "Bennasar Riera Jos.") and same_driver("G. ANDREU", "Andreu Adrover G.")
+    assert same_driver("M. MESTRE", "Mestre Suner M.") and same_driver("S. POCOVI", "Pocovi Mme S.")
+    assert same_driver("J. MESTRE", "Mestre Rossello Juan")
+    assert not same_driver("F. BENNASAR", "Bennasar Riera Jos.") and not same_driver("G. ANDREU", "Andreu Adrover Mme Fra.")
+    assert not same_driver("J. BENNASAR M.", "Bennasar Riera Jos.") and not same_driver("", "Bennasar Riera Jos.")
+
+
+def test_horspmu_collects_only_non_pmu_finished_races(tmp_path, monkeypatch):
+    import sqlite3, datetime as dt
+    from turf import horspmu
+    from turf.collect import zeturf as Z
+    day = "2026-11-22"
+    rc = sqlite3.connect(":memory:")
+    rc.execute("CREATE TABLE rides_races(date TEXT, hippodrome TEXT, course INTEGER)")
+    rc.executemany("INSERT INTO rides_races VALUES(?,?,?)", [("2026-01-01", "SON PARDO", 1), (day, "SON PARDO", 2)])
+    pages = {f"/fr/resultats-et-rapports-du-jour/{day}": f'"/fr/reunion-du-jour/{day}/R5-son-pardo" "/fr/reunion-du-jour/{day}/R6-inconnu"',
+             f"/fr/reunion-du-jour/{day}/R5-son-pardo": f'"/fr/course-du-jour/{day}/R5C1-a" "/fr/course-du-jour/{day}/R5C2-b"',
+             f"/fr/course-du-jour/{day}/R5C1-a": "page"}
+    runners = [{"num": n, "horse_key": f"H{n}", "jockey": "Bennasar Riera Jos.", "shoes": "FERRE"} for n in (1, 2, 3)]
+    monkeypatch.setattr(Z, "parse_race", lambda html, d, r, c: ({"discipline": "ATTELE", "distance": 2150}, runners, [2, 1]))
+    c = horspmu.connect(tmp_path / "h.sqlite")
+    got = horspmu.run(c, rc, 1, end=dt.date.fromisoformat(day), get=lambda p: pages.get(p, ""))
+    assert got["courses"] == 1                                   # la course 2 est déjà au PMU, la piste inconnue est ignorée
+    assert horspmu.rides_for(tmp_path / "h.sqlite", "H1", "SONPARDO", "2026-12-22", "J. BENNASAR R.") == [(day, 2, "FERRE")]
+    assert horspmu.rides_for(tmp_path / "h.sqlite", "H1", "SONPARDO", day, "J. BENNASAR R.") == []          # jamais le jour même
+    assert c.execute("SELECT done FROM zdays WHERE date=?", (day,)).fetchone() == (1,)

@@ -11,7 +11,7 @@ concurrency: {group: rides, cancel-in-progress: false}
 jobs:
   stats:
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
       - name: Restaurer la base rides
@@ -43,3 +43,17 @@ jobs:
           gzip -kf data/shadow/people_stats.sqlite data/shadow/combos.sqlite
           git worktree add --detach /tmp/ds && cd /tmp/ds && git checkout --orphan shadow-stats && git rm -rf . -q
           cp "$GITHUB_WORKSPACE"/data/shadow/people_stats.sqlite.gz "$GITHUB_WORKSPACE"/data/shadow/combos.sqlite.gz . && git add -A && git commit -qm "stats $(date -u +%F-%H%M)" && git push -f origin shadow-stats
+      - name: Courses hors PMU (case cheval + driver seulement ; base à part, par tranches)
+        continue-on-error: true
+        working-directory: backend
+        env:
+          TURF_DB: "${{ github.workspace }}/data/unused.sqlite"
+          TURF_RIDES_DB: "${{ github.workspace }}/data/rides.sqlite"
+          TURF_HORSPMU: "${{ github.workspace }}/data/horspmu.sqlite"
+        run: |
+          if [ -n "$(git ls-remote origin horspmu-data)" ]; then git fetch origin horspmu-data && git show FETCH_HEAD:horspmu.sqlite.gz | gunzip > "$TURF_HORSPMU"; fi
+          python -m turf.cli horspmu --minutes 40
+          gzip -kf "$TURF_HORSPMU"
+          git config user.name "turf-bot"; git config user.email "turf-bot@users.noreply.github.com"
+          git worktree add --detach /tmp/dh && cd /tmp/dh && git checkout --orphan horspmu-data && git rm -rf . -q
+          cp "$GITHUB_WORKSPACE"/data/horspmu.sqlite.gz . && git add -A && git commit -qm "hors pmu $(date -u +%F-%H%M)" && git push -f origin horspmu-data

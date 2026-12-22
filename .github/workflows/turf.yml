@@ -49,12 +49,13 @@ jobs:
           mkdir -p data/shadow
           if git fetch origin shadow-stats 2>/dev/null; then git show FETCH_HEAD:people_stats.sqlite.gz | gunzip > data/shadow/people_stats.sqlite || rm -f data/shadow/people_stats.sqlite; git show FETCH_HEAD:combos.sqlite.gz 2>/dev/null | gunzip > data/shadow/combos.sqlite || rm -f data/shadow/combos.sqlite; fi
           if git fetch origin shadow-data 2>/dev/null; then git show FETCH_HEAD:shadow.sqlite.gz | gunzip > data/shadow/shadow.sqlite || rm -f data/shadow/shadow.sqlite; fi
+          if [ -n "$(git ls-remote origin horspmu-data)" ]; then git fetch origin horspmu-data && git show FETCH_HEAD:horspmu.sqlite.gz | gunzip > data/shadow/horspmu.sqlite || rm -f data/shadow/horspmu.sqlite; fi
       - uses: actions/setup-python@v5
         with: {python-version: "3.12", cache: pip, cache-dependency-path: backend/requirements.txt}
       - run: pip install -r backend/requirements.txt
       - name: Exécuter
         working-directory: backend
-        env: {TURF_DB: "${{ github.workspace }}/data/turf.sqlite", TURF_SHADOW_DIR: "${{ github.workspace }}/data/shadow", TURF_COMBOS: "${{ github.workspace }}/data/shadow/combos.sqlite"}
+        env: {TURF_DB: "${{ github.workspace }}/data/turf.sqlite", TURF_SHADOW_DIR: "${{ github.workspace }}/data/shadow", TURF_COMBOS: "${{ github.workspace }}/data/shadow/combos.sqlite", TURF_HORSPMU: "${{ github.workspace }}/data/shadow/horspmu.sqlite"}
         run: |
           MODE="${{ needs.gate.outputs.mode }}"
           python -m turf.cli "$MODE" $( [ "$MODE" = backfill ] && echo "--days 45" ) $( [ "$MODE" = zebackfill ] && echo "--days 21" ) $( [ "$MODE" = ztlines ] && echo "--minutes 100" )

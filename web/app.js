@@ -600,7 +600,7 @@ async function reunionDetail(app, k) {
         ${r.source === "ZETURF" ? '<div class="vsbox warn">Course hors PMU (programme ZEturf) : <b>pronostic indicatif</b> (musique, poids, corde, âge, et lignes quand les chevaux se sont déjà croisés dans nos arrivées recueillies). Historique encore court : « Aucune ligne » signifie ici qu\'on ne les a pas vus ensemble. Pas de cotes.</div>' : ""}
         ${arrBlock}
         <div class="vsbox"><b>Notre pronostic${r.source === "ZETURF" ? " (indicatif)" : ""}</b>${pick}</div>${refLine}${tops}${expertBlock(r, false)}${trackBlock(r)}${oppBlock(r, false)}${outsiderBlock(r)}${comboBlock(r)}
-        <details class="vsbox parts" data-parts="${esc(r.race_id)}"${openParts.has(String(r.race_id)) ? " open" : ""}><summary>📋 Les partants <span class="mut">(${all.length} · touchez pour voir la liste)</span></summary>
+        <details class="vsbox parts" data-parts="${esc(r.race_id)}"${openParts.has(String(r.race_id)) ? " open" : ""}><summary>📋 Les partants <span class="mut">(${all.length}) · nos 5 premiers :</span>${sumNums(all.filter(x => x.rank).sort((a, b) => a.rank - b.rank).slice(0, 5), "pas encore de pronostic")}</summary>
         <table class="partants"><tr><th>N°</th><th>Cheval · jockey · musique</th><th>Cote</th><th>Conf.</th></tr>
         ${rs.map(x => `<tr class="rrow" data-id="${esc(r.race_id)}" data-num="${x.num}"><td><span class="num">${x.num}</span></td>
           <td><b>${esc(x.name)}</b>${favTag(x)} ${shoeMini(x, r.discipline)}${x.role ? ` <span class="pill ${x.role}">${x.role}</span>` : ""}<div class="mut">${esc(x.jockey || "")}</div>${vsChip(x, fl)}${why(x)}${x.shoe_change ? `<div>${shoeChange(x)}</div>` : ""}${synHtml(x)}<div class="mut mus">${esc(x.music || "")}</div></td>

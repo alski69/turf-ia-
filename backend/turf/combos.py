@@ -15,6 +15,7 @@ CREATE TABLE IF NOT EXISTS duo(disc TEXT, jk TEXT, tk TEXT, hippo TEXT, n INTEGE
 CREATE TABLE IF NOT EXISTS meta(k TEXT PRIMARY KEY, v TEXT);"""
 SAME_DIST = 100
 DUO_MIN_POD, DUO_MAX = 0.45, 5   # affichage du duo entraîneur × jockey : taux de placés (top 3) d'au moins 45 %, 5 partants au plus
+TRACK_MAX = 5              # case cheval + jockey sur la piste : 5 partants au plus
 SHRINK_K = 30            # lissage du duo entraîneur × jockey : comme le mode parallèle (équivaut à 30 courses « normales » ajoutées)          # « même distance » = à 100 m près
 
 
@@ -47,7 +48,7 @@ def build(rides_conn, out_path, as_of=None):
     c.executescript(DDL)
     kept = 0
     for (kind, hk, who, hp), rs in acc.items():
-        if any(x[1] == 1 for x in rs):
+        if any(x[1] == 1 for x in rs) or (kind == "J" and any(0 < x[1] <= 3 for x in rs)):   # J : aussi les placés (case cheval + jockey ici)
             c.execute("INSERT INTO combos VALUES(?,?,?,?,?)", (kind, hk, who, hp, json.dumps(rs, separators=(",", ":"))))
             kept += 1
     c.executemany("INSERT INTO duo VALUES(?,?,?,?,?,?,?,?,?)", [(*k, *v) for k, v in duo.items()])
@@ -108,7 +109,7 @@ def analyse(conn, race, rows, runners, path=None):
     trot = race.get("discipline") in ("ATTELE", "MONTE")
     info = {r["num"]: r for r in rows}
     get = lambda kind, hk, who: (c.execute("SELECT rides_json FROM combos WHERE kind=? AND horse_key=? AND who=? AND hippo=?", (kind, hk, who, hp)).fetchone() or [None])[0]
-    cands, duos = [], []
+    cands, duos, track = [], [], []
     for d in runners:
         x = info.get(d["num"]) or {}
         hk = x.get("horse_key")
@@ -122,6 +123,11 @@ def analyse(conn, race, rows, runners, path=None):
         sj = _stats(get("J", hk, jk), day, dist) if jk and get("J", hk, jk) else None
         st = _stats(get("T", hk, tk), day, dist) if tk and get("T", hk, tk) else None
         sh = _stats(get("H", hk, ""), day, dist) if get("H", hk, "") else None
+        if sj and sj["podiums"]:                                # case « cheval + jockey ici » : déjà placé ensemble sur cette piste
+            today = x.get("shoes") if trot else None
+            track.append({"num": d["num"], "name": d.get("name"), "odds": d.get("odds"), "rank": d.get("rank"), "jockey": x.get("jockey"),
+                          "n": sj["n"], "wins": sj["wins"], "podiums": sj["podiums"],
+                          "shoe": {"today": today, "today_label": shoes.label(today), "change": d.get("shoe_change")} if today else None})
         sj = sj if sj and sj["wins"] else None
         st = st if st and st["wins"] else None
         sh = sh if sh and sh["wins"] else None
@@ -140,5 +146,6 @@ def analyse(conn, race, rows, runners, path=None):
     top = sorted((e for e in cands if e["jockey_here"]),
                  key=lambda e: (-e["jockey_here"]["wins"], -e["jockey_here"]["wins_same_dist"], -e["jockey_here"]["wins"] / max(e["jockey_here"]["n"], 1), e["rank"] or 99))[:3]
     duos = sorted((e for e in duos if e["all"]["pod_rate"] >= DUO_MIN_POD), key=lambda e: (-e["all"]["pod_smooth"], e["rank"] or 99))[:DUO_MAX]   # demande : au plus 5, taux de placés ≥ 45 % ; tri par taux lissé
-    return {"status": "ok", "as_of": meta.get("as_of"), "hippodrome": race.get("hippodrome"), "distance": dist, "top3": top, "duos": duos,
+    track.sort(key=lambda e: (-(e["podiums"] + 1) / (e["n"] + 3), -e["wins"], -e["n"], e["rank"] or 99))
+    return {"status": "ok", "track": track[:TRACK_MAX], "as_of": meta.get("as_of"), "hippodrome": race.get("hippodrome"), "distance": dist, "top3": top, "duos": duos,
             "note": "Repères historiques (3 ans, courses antérieures seulement) : ils n'entrent pas dans notre pronostic."}

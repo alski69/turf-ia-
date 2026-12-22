@@ -1308,6 +1308,8 @@ def test_combos_block_counts_only_past_wins_and_flags_shoes(conn, tmp_path):
     j = b["top3"][0]["jockey_here"]
     assert (j["n"], j["wins"], j["podiums"], j["wins_same_dist"], j["last_win"]) == (2, 1, 1, 1, "2026-06-01")      # 2 courses sans incident, 1 victoire avant le jour
     assert b["top3"][0]["trainer_here"]["wins"] == 1 and b["top3"][0]["any_jockey_here"]["wins"] == 1
+    t = b["track"][0]
+    assert (t["num"], t["n"], t["podiums"], t["wins"]) == (nums[0], 2, 1, 1) and t["shoe"]["today"] == "D4"
     sh = b["top3"][0]["shoe"]
     assert sh["today"] == "D4" and sh["at_win"] == "FERRE" and sh["at_win_label"] == "ferré"          # déferré aujourd'hui, ferré lors de la victoire
     assert b["duos"] == []                                              # base non antérieure au jour (as_of = futur) : aucun duo affiché, jamais de fuite

@@ -306,7 +306,7 @@ function outsiderBlock(r) {
   const bl = {"8-25": "cote 8 à 25", "25-50": "cote 25 à 50", "50+": "cote 50 et plus", "sans cote": "sans cote"};
   const baseOf = c => { const b = (o.base || {})[c.band]; return b && b.n ? `Référence (${bl[c.band]}) : sur ${b.n} chevaux de nos courses réelles, ${pc(b.placed_rate)} ont fini dans les 3 premiers et ${pc(b.win_rate)} ont gagné.` : ""; };
   if (!(o.candidates || []).length)
-    return `<div class="vsbox out"><b>💎 Outsiders</b><div class="mut">Aucun outsider ne réunit au moins ${o.min_score} signaux sur ${o.max_score} : mieux vaut ne pas en jouer ici.</div></div>`;
+    return `<details class="vsbox out"><summary>💎 Outsiders</summary><div class="mut">Aucun outsider ne réunit au moins ${o.min_score} signaux sur ${o.max_score} : mieux vaut ne pas en jouer ici.</div></details>`;
   const rows = o.candidates.map(c => {
     const m = c.measured || {};
     const meas = m.enough ? `<span class="ok">${pc(m.placed_rate)} placés</span> <span class="mut">(mesuré sur ${m.n} cas comparables, entre ${pc(m.lo)} et ${pc(m.hi)} · ${pc(m.win_rate)} gagnent)</span>`
@@ -314,8 +314,28 @@ function outsiderBlock(r) {
     return `<div class="pk"><span class="num">${c.num}</span> <b>${esc(c.name)}</b> ${c.odds ? `<span class="cote">${cote(c.odds)}</span>` : '<span class="mut">sans cote</span>'} <span class="pill OUTSIDER">${c.score}/${o.max_score} signaux</span>
       <div>${meas}</div><div class="mut">${baseOf(c)}</div><div class="mut">✔ ${c.signals.map(esc).join(" · ")}</div>${c.bonus.length ? `<div class="mut">➕ ${c.bonus.map(esc).join(" · ")}</div>` : ""}</div>`;
   }).join("");
-  return `<div class="vsbox out"><b>💎 Outsiders <span class="mut">(expérimental · sans plafond de cote)</span></b>${rows}
-    <div class="mut">Aucun outsider n'est sûr : ces taux sont ceux réellement observés pour des chevaux comparables, pas une promesse. Plutôt à jouer placé.</div></div>`;
+  return `<details class="vsbox out"><summary>💎 Outsiders <span class="mut">(expérimental · sans plafond de cote)</span></summary>${rows}
+    <div class="mut">Aucun outsider n'est sûr : ces taux sont ceux réellement observés pour des chevaux comparables, pas une promesse. Plutôt à jouer placé.</div></details>`;
+}
+// ------------------------------------------------------------------ cheval + jockey sur cet hippodrome (case à part : n'entre pas dans le pronostic)
+function trackBlock(r) {
+  const c = r.combos;
+  if (!c || c.status !== "ok" || !c.track) return "";
+  const who = r.discipline === "ATTELE" ? "driver" : "jockey";
+  const DEF = ["D4", "DA", "DP", "DA_PP", "DP_PA"];
+  const pl = (n, w) => n + " " + w + (n > 1 ? "s" : "");
+  const shoe = e => {
+    const s = e.shoe;
+    if (!s) return "";
+    const def = DEF.includes(s.today), neuf = def && s.change && ["DEFERRE", "PREMIER_DEFERRE"].includes(s.change.kind);
+    return `<div>🐴 ${def ? "<b>Déferré</b>" : "Pas déferré"} <span class="mut">(${esc(s.today_label)})</span>${neuf ? ' <b class="ok">· plus allégé que la dernière fois</b>' : ""}</div>`;
+  };
+  const rows = c.track.map(e => `<div class="pk"><span class="num">${e.num}</span> <b>${esc(e.name)}</b>${e.odds ? ` <span class="cote">${cote(e.odds)}</span>` : ""}${e.rank ? ` <span class="mut">notre ${e.rank}ᵉ</span>` : ""}
+      <div>Avec ${esc(e.jockey || who)} ici : placé <b>${e.podiums} fois sur ${e.n}</b>, dont ${pl(e.wins, "victoire")}</div>${shoe(e)}
+      ${e.n < 3 ? '<div class="mut">⚠️ Très peu de courses : à prendre avec prudence.</div>' : ""}</div>`).join("");
+  return `<details class="vsbox cmb"><summary>⭐ Cheval + ${who} sur cet hippodrome <span class="mut">(${c.track.length})</span></summary>
+    ${rows || `<div class="mut">Aucun partant n'a déjà été placé ici avec son ${who} du jour.</div>`}
+    <div class="mut">Placé = dans les 3 premiers. 5 chevaux au plus, sur 3 ans. Information à part : elle ne change pas notre pronostic.</div></details>`;
 }
 // ------------------------------------------------------------------ repères cheval × jockey × entraîneur × hippodrome (info seulement : n'entre pas dans le pronostic)
 function comboBlock(r) {
@@ -361,7 +381,7 @@ function oppBlock(r, full) {
   const nm = n => { const x = (r.runners || []).find(h => h.num === n); return x ? esc(x.name) : ""; };
   const opps = (o.opportunities || []).map(p => `<div class="pk"><span class="num">${p.num}</span> <b>${esc(p.name)}</b>${p.odds ? ` <span class="cote">${cote(p.odds)}</span>` : ""}${p.value_adj ? ` <span class="mut">valeur ${p.value_adj.toFixed(2)}</span>` : ""}
       <div class="mut">${p.reasons.map(esc).join(" · ")}</div></div>`).join("");
-  let html = `<div class="vsbox opp"><b>🎯 Opportunités <span class="mut">(expérimental)</span></b>
+  let html = `<details class="vsbox opp"><summary>🎯 Opportunités <span class="mut">(expérimental)</span></summary>
     <div>${o.ref.kind === "market" ? "Favori" : "Notre n°1"} <span class="num">${o.ref.num}</span> <b>${esc(o.ref.name || "")}</b> : <span class="vs ${cls}">${esc(v.level)} · ${v.index}/100</span></div>
     ${v.reasons.length ? `<div class="mut">${v.reasons.map(esc).join(" · ")}</div>` : ""}
     <div class="mut">Course : risque ${esc(o.profile.level)}${Object.keys(o.profile.parts || {}).length ? " (" + Object.keys(o.profile.parts).map(k => k.replace("_", " ")).join(", ") + ")" : ""}</div>
@@ -379,7 +399,7 @@ function oppBlock(r, full) {
       `<div class="pk"><span class="num">${n}</span> <b>${nm(Number(n))}</b>${ts.map(t => `<div class="mut">${trigTxt(t)}</div>`).join("")}</div>`).join("")}</details>` : "";
     html += `<div class="mut" style="margin-top:4px">Lecture seule : ce bloc ne change ni nos probabilités ni notre pronostic. Pondérations fixées à la main, pas encore vérifiées sur les résultats.</div>`;
   }
-  return html + "</div>";
+  return html + "</details>";
 }
 async function detail(id) {
   try { await detailImpl(id); } catch (e) { showError(e, () => detail(id)); }
@@ -399,7 +419,7 @@ async function detailImpl(id) {
       ${oddsState(r)}
       ${r.discipline === "PLAT" ? `<div class="mut">Lignes (plat) : uniquement les courses courues à ${esc(r.hippodrome)}.</div>` : ""}
       ${(r.long_absent || []).length ? `<div class="mut">⚠️ Longue absence (plus de 90 jours), classés normalement : ${r.long_absent.map(x => `n°${x.num} ${esc(x.name)} (${x.days} j)`).join(", ")}</div>` : ""}
-      <div class="mut">Touchez un cheval pour voir sa musique, son entraîneur et ses lignes.</div></div>` + (expertBlock(r, true) ? `<div class="card">${expertBlock(r, true)}</div>` : "") + (oppBlock(r, true) ? `<div class="card">${oppBlock(r, true)}</div>` : "") + (outsiderBlock(r) ? `<div class="card">${outsiderBlock(r)}</div>` : "") + (comboBlock(r) ? `<div class="card">${comboBlock(r)}</div>` : "") +
+      <div class="mut">Touchez un cheval pour voir sa musique, son entraîneur et ses lignes.</div></div>` + (expertBlock(r, true) ? `<div class="card">${expertBlock(r, true)}</div>` : "") + (trackBlock(r) ? `<div class="card">${trackBlock(r)}</div>` : "") + (oppBlock(r, true) ? `<div class="card">${oppBlock(r, true)}</div>` : "") + (outsiderBlock(r) ? `<div class="card">${outsiderBlock(r)}</div>` : "") + (comboBlock(r) ? `<div class="card">${comboBlock(r)}</div>` : "") +
     runners.map(x => `<div class="card runner" data-num="${x.num}" role="button" tabindex="0">
       <div class="row"><span class="num">${x.num}</span><b class="sp">${esc(x.name)}</b> ${shoeMini(x, r.discipline)}
         ${x.role ? `<span class="pill ${x.role}">${x.role}</span>` : ""}
@@ -576,7 +596,7 @@ async function reunionDetail(app, k) {
         ${oddsState(r)}
         ${r.source === "ZETURF" ? '<div class="vsbox warn">Course hors PMU (programme ZEturf) : <b>pronostic indicatif</b> (musique, poids, corde, âge, et lignes quand les chevaux se sont déjà croisés dans nos arrivées recueillies). Historique encore court : « Aucune ligne » signifie ici qu\'on ne les a pas vus ensemble. Pas de cotes.</div>' : ""}
         ${arrBlock}
-        <div class="vsbox"><b>Notre pronostic${r.source === "ZETURF" ? " (indicatif)" : ""}</b>${pick}</div>${refLine}${tops}${expertBlock(r, false)}${oppBlock(r, false)}${outsiderBlock(r)}${comboBlock(r)}
+        <div class="vsbox"><b>Notre pronostic${r.source === "ZETURF" ? " (indicatif)" : ""}</b>${pick}</div>${refLine}${tops}${expertBlock(r, false)}${trackBlock(r)}${oppBlock(r, false)}${outsiderBlock(r)}${comboBlock(r)}
         <table class="partants"><tr><th>N°</th><th>Cheval · jockey · musique</th><th>Cote</th><th>Conf.</th></tr>
         ${rs.map(x => `<tr class="rrow" data-id="${esc(r.race_id)}" data-num="${x.num}"><td><span class="num">${x.num}</span></td>
           <td><b>${esc(x.name)}</b>${favTag(x)} ${shoeMini(x, r.discipline)}${x.role ? ` <span class="pill ${x.role}">${x.role}</span>` : ""}<div class="mut">${esc(x.jockey || "")}</div>${vsChip(x, fl)}${why(x)}${x.shoe_change ? `<div>${shoeChange(x)}</div>` : ""}${synHtml(x)}<div class="mut mus">${esc(x.music || "")}</div></td>

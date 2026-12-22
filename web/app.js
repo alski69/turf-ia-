@@ -286,6 +286,8 @@ function expertBlock(r, full) {
   if (full) html += `<div class="mut" style="margin-top:4px">Bloc séparé : notre pronostic n'est pas modifié. Trot : écarts convertis en longueurs (≈ 0,18 s par longueur).</div>`;
   return html + "</div>";
 }
+// ligne des numéros visible quand le menu est fermé
+const sumNums = (list, vide) => `<span class="nums">${list.length ? list.map(x => `<span class="num">${x.num}</span>`).join(" ") : `<span class="mut">${vide}</span>`}</span>`;
 // ------------------------------------------------------------------ opportunités (bloc expérimental, lecture seule)
 const SHOE_TXT = {FERRE: "ferré", DA: "déferré antérieurs", DP: "déferré postérieurs", D4: "déferré des 4", P4: "plaqué des 4",
   PA: "plaqué antérieurs", PP: "plaqué postérieurs", DA_PP: "déferré antérieurs + plaqué postérieurs", DP_PA: "déferré postérieurs + plaqué antérieurs"};
@@ -306,7 +308,7 @@ function outsiderBlock(r) {
   const bl = {"8-25": "cote 8 à 25", "25-50": "cote 25 à 50", "50+": "cote 50 et plus", "sans cote": "sans cote"};
   const baseOf = c => { const b = (o.base || {})[c.band]; return b && b.n ? `Référence (${bl[c.band]}) : sur ${b.n} chevaux de nos courses réelles, ${pc(b.placed_rate)} ont fini dans les 3 premiers et ${pc(b.win_rate)} ont gagné.` : ""; };
   if (!(o.candidates || []).length)
-    return `<details class="vsbox out"><summary>💎 Outsiders</summary><div class="mut">Aucun outsider ne réunit au moins ${o.min_score} signaux sur ${o.max_score} : mieux vaut ne pas en jouer ici.</div></details>`;
+    return `<details class="vsbox out"><summary>💎 Outsiders${sumNums([], "aucun")}</summary><div class="mut">Aucun outsider ne réunit au moins ${o.min_score} signaux sur ${o.max_score} : mieux vaut ne pas en jouer ici.</div></details>`;
   const rows = o.candidates.map(c => {
     const m = c.measured || {};
     const meas = m.enough ? `<span class="ok">${pc(m.placed_rate)} placés</span> <span class="mut">(mesuré sur ${m.n} cas comparables, entre ${pc(m.lo)} et ${pc(m.hi)} · ${pc(m.win_rate)} gagnent)</span>`
@@ -314,7 +316,7 @@ function outsiderBlock(r) {
     return `<div class="pk"><span class="num">${c.num}</span> <b>${esc(c.name)}</b> ${c.odds ? `<span class="cote">${cote(c.odds)}</span>` : '<span class="mut">sans cote</span>'} <span class="pill OUTSIDER">${c.score}/${o.max_score} signaux</span>
       <div>${meas}</div><div class="mut">${baseOf(c)}</div><div class="mut">✔ ${c.signals.map(esc).join(" · ")}</div>${c.bonus.length ? `<div class="mut">➕ ${c.bonus.map(esc).join(" · ")}</div>` : ""}</div>`;
   }).join("");
-  return `<details class="vsbox out"><summary>💎 Outsiders <span class="mut">(expérimental · sans plafond de cote)</span></summary>${rows}
+  return `<details class="vsbox out"><summary>💎 Outsiders <span class="mut">(expérimental · sans plafond de cote)</span>${sumNums(o.candidates, "aucun")}</summary>${rows}
     <div class="mut">Aucun outsider n'est sûr : ces taux sont ceux réellement observés pour des chevaux comparables, pas une promesse. Plutôt à jouer placé.</div></details>`;
 }
 // ------------------------------------------------------------------ cheval + jockey sur cet hippodrome (case à part : n'entre pas dans le pronostic)
@@ -333,7 +335,7 @@ function trackBlock(r) {
   const rows = c.track.map(e => `<div class="pk"><span class="num">${e.num}</span> <b>${esc(e.name)}</b>${e.odds ? ` <span class="cote">${cote(e.odds)}</span>` : ""}${e.rank ? ` <span class="mut">notre ${e.rank}ᵉ</span>` : ""}
       <div>Avec ${esc(e.jockey || who)} ici : placé <b>${e.podiums} fois sur ${e.n}</b>, dont ${pl(e.wins, "victoire")}</div>${shoe(e)}
       ${e.n < 3 ? '<div class="mut">⚠️ Très peu de courses : à prendre avec prudence.</div>' : ""}</div>`).join("");
-  return `<details class="vsbox cmb"><summary>⭐ Cheval + ${who} sur cet hippodrome <span class="mut">(${c.track.length})</span></summary>
+  return `<details class="vsbox cmb"><summary>⭐ Cheval + ${who} sur cet hippodrome ${sumNums(c.track, "aucun")}</summary>
     ${rows || `<div class="mut">Aucun partant n'a déjà été placé ici avec son ${who} du jour.</div>`}
     <div class="mut">Placé = dans les 3 premiers. 5 chevaux au plus, sur 3 ans. Information à part : elle ne change pas notre pronostic.</div></details>`;
 }
@@ -381,7 +383,7 @@ function oppBlock(r, full) {
   const nm = n => { const x = (r.runners || []).find(h => h.num === n); return x ? esc(x.name) : ""; };
   const opps = (o.opportunities || []).map(p => `<div class="pk"><span class="num">${p.num}</span> <b>${esc(p.name)}</b>${p.odds ? ` <span class="cote">${cote(p.odds)}</span>` : ""}${p.value_adj ? ` <span class="mut">valeur ${p.value_adj.toFixed(2)}</span>` : ""}
       <div class="mut">${p.reasons.map(esc).join(" · ")}</div></div>`).join("");
-  let html = `<details class="vsbox opp"><summary>🎯 Opportunités <span class="mut">(expérimental)</span></summary>
+  let html = `<details class="vsbox opp"><summary>🎯 Opportunités <span class="mut">(expérimental)</span>${sumNums(o.opportunities || [], "aucune")}</summary>
     <div>${o.ref.kind === "market" ? "Favori" : "Notre n°1"} <span class="num">${o.ref.num}</span> <b>${esc(o.ref.name || "")}</b> : <span class="vs ${cls}">${esc(v.level)} · ${v.index}/100</span></div>
     ${v.reasons.length ? `<div class="mut">${v.reasons.map(esc).join(" · ")}</div>` : ""}
     <div class="mut">Course : risque ${esc(o.profile.level)}${Object.keys(o.profile.parts || {}).length ? " (" + Object.keys(o.profile.parts).map(k => k.replace("_", " ")).join(", ") + ")" : ""}</div>

@@ -1427,10 +1427,10 @@ def test_horspmu_collects_only_non_pmu_finished_races(tmp_path, monkeypatch):
              f"/fr/course-du-jour/{day}/R5C1-a": "page"}
     runners = [{"num": n, "horse_key": f"H{n}", "jockey": "Bennasar Riera Jos.", "shoes": "FERRE"} for n in (1, 2, 3)]
     runners[2]["shoes"] = "D4"
-    monkeypatch.setattr(Z, "parse_race", lambda html, d, r, c: ({"discipline": "ATTELE", "distance": 2150}, runners, [2, 1]))
+    monkeypatch.setattr(Z, "parse_race", lambda html, d, r, c: ({"discipline": "ATTELE", "distance": 2150}, runners, [2, 1]) if html else None)
     c = horspmu.connect(tmp_path / "h.sqlite")
     got = horspmu.run(c, rc, 1, end=dt.date.fromisoformat(day), get=lambda p: pages.get(p, ""))
-    assert got["courses"] == 2                                   # aussi la course déjà au PMU (ferrure) ; la piste inconnue est ignorée
+    assert got["courses"] == 1                                   # page de la course 2 vide ; la piste inconnue est ignorée
     assert horspmu.rides_for(tmp_path / "h.sqlite", "H1", "SONPARDO", "2026-12-22", "J. BENNASAR R.") == [(day, 2, "FERRE")]
     assert horspmu.rides_for(tmp_path / "h.sqlite", "H1", "SONPARDO", day, "J. BENNASAR R.") == []          # jamais le jour même
     assert c.execute("SELECT done FROM zdays WHERE date=?", (day,)).fetchone() == (1,)

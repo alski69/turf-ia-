@@ -83,3 +83,4 @@ main .card{overflow:hidden}
 
 .vsbox.cmb{background:#0b7a7512;border-left:3px solid #0b7a75}.vsbox.cmb details{margin-top:6px}.vsbox.cmb summary{cursor:pointer;font-weight:600}.vsbox.cmb .pk{margin:6px 0}
 summary .nums{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0 0 18px}
+.vsbox.parts summary{cursor:pointer;font-weight:600}

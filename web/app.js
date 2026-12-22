@@ -142,6 +142,7 @@ function renderImpl() {
 // ------------------------------------------------------------------ helpers d'affichage (tolérants aux champs absents)
 const TROT = ["ATTELE", "MONTE"];
 const raceCache = {};
+const openParts = new Set();                 // listes de partants ouvertes : elles le restent quand on trie ou qu'on revient d'une fiche cheval
 const pl = (n, one, many) => `${n} ${n > 1 ? many : one}`;
 const ordn = n => n == null ? "non classé" : n === 1 ? "1ᵉʳ" : n + "ᵉ";
 const dfr = iso => { const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso || ""); return m ? `${m[3]}/${m[2]}/${m[1].slice(2)}` : (iso || "?"); };
@@ -599,13 +600,15 @@ async function reunionDetail(app, k) {
         ${r.source === "ZETURF" ? '<div class="vsbox warn">Course hors PMU (programme ZEturf) : <b>pronostic indicatif</b> (musique, poids, corde, âge, et lignes quand les chevaux se sont déjà croisés dans nos arrivées recueillies). Historique encore court : « Aucune ligne » signifie ici qu\'on ne les a pas vus ensemble. Pas de cotes.</div>' : ""}
         ${arrBlock}
         <div class="vsbox"><b>Notre pronostic${r.source === "ZETURF" ? " (indicatif)" : ""}</b>${pick}</div>${refLine}${tops}${expertBlock(r, false)}${trackBlock(r)}${oppBlock(r, false)}${outsiderBlock(r)}${comboBlock(r)}
+        <details class="vsbox parts" data-parts="${esc(r.race_id)}"${openParts.has(String(r.race_id)) ? " open" : ""}><summary>📋 Les partants <span class="mut">(${all.length} · touchez pour voir la liste)</span></summary>
         <table class="partants"><tr><th>N°</th><th>Cheval · jockey · musique</th><th>Cote</th><th>Conf.</th></tr>
         ${rs.map(x => `<tr class="rrow" data-id="${esc(r.race_id)}" data-num="${x.num}"><td><span class="num">${x.num}</span></td>
           <td><b>${esc(x.name)}</b>${favTag(x)} ${shoeMini(x, r.discipline)}${x.role ? ` <span class="pill ${x.role}">${x.role}</span>` : ""}<div class="mut">${esc(x.jockey || "")}</div>${vsChip(x, fl)}${why(x)}${x.shoe_change ? `<div>${shoeChange(x)}</div>` : ""}${synHtml(x)}<div class="mut mus">${esc(x.music || "")}</div></td>
-          <td class="cote">${coteTd(x)}</td><td>${(x.confidence || 0).toFixed(0)}%<div class="mut">${x.rank ? x.rank + "ᵉ" : ""}</div></td></tr>`).join("")}</table></div>`;
+          <td class="cote">${coteTd(x)}</td><td>${(x.confidence || 0).toFixed(0)}%<div class="mut">${x.rank ? x.rank + "ᵉ" : ""}</div></td></tr>`).join("")}</table></details></div>`;
     }).join("");
   $("#back").onclick = () => { state.reunion = null; state.pendingY = state.listY || 0; render(); };
   app.querySelectorAll("[data-sort]").forEach(el => el.onclick = () => { state.sortMode = el.dataset.sort; state.pendingY = window.scrollY; render(); });
+  app.querySelectorAll("details[data-parts]").forEach(el => el.ontoggle = () => { el.open ? openParts.add(el.dataset.parts) : openParts.delete(el.dataset.parts); });
   app.querySelectorAll("tr.rrow").forEach(el => el.onclick = () => { state.reunionY = window.scrollY; horse(el.dataset.id, Number(el.dataset.num)); });
   restoreY();
 }

@@ -1312,6 +1312,14 @@ def test_combos_block_counts_only_past_wins_and_flags_shoes(conn, tmp_path):
     assert (t["num"], t["n"], t["podiums"], t["wins"]) == (nums[0], 2, 1, 1) and t["shoe"]["today"] == "D4"
     sh = b["top3"][0]["shoe"]
     assert sh["today"] == "D4" and sh["at_win"] == "FERRE" and sh["at_win_label"] == "ferré"          # déferré aujourd'hui, ferré lors de la victoire
+    conn.execute("UPDATE runners SET shoes='D4' WHERE race_id='old'")            # placé ici seulement déferré…
+    conn.execute("UPDATE runners SET shoes='FERRE' WHERE race_id=? AND num=?", (rid, nums[0]))   # …et ferré aujourd'hui : écarté
+    race2, rn2 = race_inputs(conn, rid)
+    assert combos.analyse(conn, race2, rn2, res["runners"], path=tmp_path / "c.sqlite")["track"] == []
+    conn.execute("UPDATE runners SET shoes='FERRE' WHERE race_id='old'")         # placé ici ferré, déferré aujourd'hui : prioritaire
+    conn.execute("UPDATE runners SET shoes='D4' WHERE race_id=? AND num=?", (rid, nums[0]))
+    race3, rn3 = race_inputs(conn, rid)
+    assert combos.analyse(conn, race3, rn3, res["runners"], path=tmp_path / "c.sqlite")["track"][0]["priority"] is True
     assert b["duos"] == []                                              # base non antérieure au jour (as_of = futur) : aucun duo affiché, jamais de fuite
     combos.build(rc, tmp_path / "d.sqlite", as_of="2026-12-20")        # as_of strictement avant le jour : ni le jour même ni le futur
     b2 = combos.analyse(conn, race, rn, res["runners"], path=tmp_path / "d.sqlite")

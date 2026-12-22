@@ -331,14 +331,14 @@ function trackBlock(r) {
     const s = e.shoe;
     if (!s) return "";
     const def = DEF.includes(s.today), neuf = def && s.change && ["DEFERRE", "PREMIER_DEFERRE"].includes(s.change.kind);
-    return `<div>🐴 ${def ? "<b>Déferré</b>" : "Pas déferré"} <span class="mut">(${esc(s.today_label)})</span>${neuf ? ' <b class="ok">· plus allégé que la dernière fois</b>' : ""}</div>`;
+    return `<div>🐴 ${def ? "<b>Déferré</b>" : "Pas déferré"} <span class="mut">(${esc(s.today_label)})</span>${neuf ? ' <b class="ok">· plus allégé que la dernière fois</b>' : ""}${e.priority ? ' <b class="ok">· ⭐ placé ici ferré, déferré aujourd\'hui</b>' : ""}${s.past_known === false ? '<span class="mut"> · ferrure de ses places ici : inconnue</span>' : ""}</div>`;
   };
   const rows = c.track.map(e => `<div class="pk"><span class="num">${e.num}</span> <b>${esc(e.name)}</b>${e.odds ? ` <span class="cote">${cote(e.odds)}</span>` : ""}${e.rank ? ` <span class="mut">notre ${e.rank}ᵉ</span>` : ""}
       <div>Avec ${esc(e.jockey || who)} ici : placé <b>${e.podiums} fois sur ${e.n}</b>, dont ${pl(e.wins, "victoire")}</div>${shoe(e)}
       ${e.n < 3 ? '<div class="mut">⚠️ Très peu de courses : à prendre avec prudence.</div>' : ""}</div>`).join("");
   return `<details class="vsbox cmb"><summary>⭐ Cheval + ${who} sur cet hippodrome ${sumNums(c.track, "aucun")}</summary>
     ${rows || `<div class="mut">Aucun partant n'a déjà été placé ici avec son ${who} du jour.</div>`}
-    <div class="mut">Placé = dans les 3 premiers. 5 chevaux au plus, sur 3 ans. Information à part : elle ne change pas notre pronostic.</div></details>`;
+    <div class="mut">Placé = dans les 3 premiers. Sur 3 ans. Au trot, un cheval placé ici seulement déferré et ferré aujourd\'hui n\'est pas listé. Information à part : elle ne change pas notre pronostic.</div></details>`;
 }
 // ------------------------------------------------------------------ repères cheval × jockey × entraîneur × hippodrome (info seulement : n'entre pas dans le pronostic)
 function comboBlock(r) {

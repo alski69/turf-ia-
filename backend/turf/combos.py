@@ -15,7 +15,6 @@ CREATE TABLE IF NOT EXISTS duo(disc TEXT, jk TEXT, tk TEXT, hippo TEXT, n INTEGE
 CREATE TABLE IF NOT EXISTS meta(k TEXT PRIMARY KEY, v TEXT);"""
 SAME_DIST = 100
 DUO_MIN_POD, DUO_MAX = 0.45, 5   # affichage du duo entraîneur × jockey : taux de placés (top 3) d'au moins 45 %, 5 partants au plus
-TRACK_MAX = 5              # case cheval + jockey sur la piste : 5 partants au plus
 SHRINK_K = 30            # lissage du duo entraîneur × jockey : comme le mode parallèle (équivaut à 30 courses « normales » ajoutées)          # « même distance » = à 100 m près
 
 
@@ -97,6 +96,15 @@ def _past_win_shoes(conn, horse_key, hippo, before, jockey_key=None):
     return None
 
 
+def _placed_shoes(conn, horse_key, hippo, before, jockey_key):
+    """Déferré (True/False) à chaque course où le cheval a été placé (top 3) ICI avec CE jockey, d'après nos propres données ; la plus récente d'abord.
+    Liste vide si aucune de ces courses n'a de ferrure connue. Le plaqué seul compte comme « pas déferré »."""
+    q = """SELECT r.shoes, r.jockey, ra.hippodrome FROM runners r JOIN races ra ON ra.race_id=r.race_id
+           WHERE r.horse_key=? AND r.finish_pos BETWEEN 1 AND 3 AND r.status='PARTANT' AND ra.date<? ORDER BY ra.date DESC"""
+    return [shoes.d_part(r["shoes"]) != "FERRE" for r in conn.execute(q, (horse_key, before))
+            if r["shoes"] and db.hippo_key(r["hippodrome"]) == hippo and nkey(r["jockey"]) == jockey_key]
+
+
 def analyse(conn, race, rows, runners, path=None):
     """rows : partants (race_inputs) ; runners : sortie du moteur (lecture seule). Retourne le bloc à publier ; ne modifie rien."""
     path = path or os.environ.get("TURF_COMBOS")
@@ -125,9 +133,14 @@ def analyse(conn, race, rows, runners, path=None):
         sh = _stats(get("H", hk, ""), day, dist) if get("H", hk, "") else None
         if sj and sj["podiums"]:                                # case « cheval + jockey ici » : déjà placé ensemble sur cette piste
             today = x.get("shoes") if trot else None
+            past = _placed_shoes(conn, hk, hp, day, jk) if today else []
+            deferred = shoes.d_part(today) != "FERRE" if today else False
+        if sj and sj["podiums"] and not (today and not deferred and past and all(past)):   # bien fait ici seulement déferré, ferré aujourd'hui : écarté
             track.append({"num": d["num"], "name": d.get("name"), "odds": d.get("odds"), "rank": d.get("rank"), "jockey": x.get("jockey"),
                           "n": sj["n"], "wins": sj["wins"], "podiums": sj["podiums"],
-                          "shoe": {"today": today, "today_label": shoes.label(today), "change": d.get("shoe_change")} if today else None})
+                          "priority": bool(deferred and past and not any(past)),     # bien fait ici ferré, déferré aujourd'hui : toujours en tête
+                          "shoe": {"today": today, "today_label": shoes.label(today), "change": d.get("shoe_change"),
+                                   "past_known": bool(past)} if today else None})
         sj = sj if sj and sj["wins"] else None
         st = st if st and st["wins"] else None
         sh = sh if sh and sh["wins"] else None
@@ -146,6 +159,6 @@ def analyse(conn, race, rows, runners, path=None):
     top = sorted((e for e in cands if e["jockey_here"]),
                  key=lambda e: (-e["jockey_here"]["wins"], -e["jockey_here"]["wins_same_dist"], -e["jockey_here"]["wins"] / max(e["jockey_here"]["n"], 1), e["rank"] or 99))[:3]
     duos = sorted((e for e in duos if e["all"]["pod_rate"] >= DUO_MIN_POD), key=lambda e: (-e["all"]["pod_smooth"], e["rank"] or 99))[:DUO_MAX]   # demande : au plus 5, taux de placés ≥ 45 % ; tri par taux lissé
-    track.sort(key=lambda e: (-(e["podiums"] + 1) / (e["n"] + 3), -e["wins"], -e["n"], e["rank"] or 99))
-    return {"status": "ok", "track": track[:TRACK_MAX], "as_of": meta.get("as_of"), "hippodrome": race.get("hippodrome"), "distance": dist, "top3": top, "duos": duos,
+    track.sort(key=lambda e: (not e["priority"], -(e["podiums"] + 1) / (e["n"] + 3), -e["wins"], -e["n"], e["rank"] or 99))
+    return {"status": "ok", "track": track, "as_of": meta.get("as_of"), "hippodrome": race.get("hippodrome"), "distance": dist, "top3": top, "duos": duos,
             "note": "Repères historiques (3 ans, courses antérieures seulement) : ils n'entrent pas dans notre pronostic."}

@@ -64,12 +64,14 @@ function oddsState(r, nRun) {
   if (done) return "";
   const n = nRun ?? (r.runners ? r.runners.length : r.n) ?? 0, oc = r.odds_count || 0;
   const started = r.start_ts && Date.now() >= r.start_ts;
-  if (oc < n) return `<div class="vsbox warn">⚠️ <b>Pronostic provisoire</b> : ${oc ? `cotes encore incomplètes (${oc}/${n})` : "calculé sans les cotes (pas encore publiées par le PMU)"}.`
-    + (started ? "" : " Il est recalculé automatiquement à chaque relevé des cotes ; c'est la dernière version avant le départ qui est gardée dans la Mémoire.") + "</div>";
-  if (!r.odds_at) return "";
+  const frozen = r.frozen || (r.start_ts && Date.now() >= r.start_ts - 5 * 60 * 1000);
+  const lock = frozen ? '<div class="mut">🔒 <b>Pronostic figé</b> (5 min avant le départ) : il ne change plus.</div>' : "";
+  if (oc < n) return lock + `<div class="vsbox warn">⚠️ <b>Pronostic provisoire</b> : ${oc ? `cotes encore incomplètes (${oc}/${n})` : "calculé sans les cotes (pas encore publiées par le PMU)"}.`
+    + (frozen ? "" : " Il est recalculé automatiquement à chaque relevé des cotes jusqu'à 5 min avant le départ, puis figé.") + "</div>";
+  if (!r.odds_at) return lock;
   const age = (Date.now() - new Date(r.odds_at).getTime()) / 60000;
   const stale = !started && age > 75;
-  return `<div class="mut">Cotes PMU relevées à <b>${hhmm(r.odds_at)}</b>${stale ? ` <span class="stale">· il y a ${age >= 120 ? Math.floor(age / 60) + " h " + String(Math.round(age % 60)).padStart(2, "0") : Math.round(age) + " min"} : vérifiez la cote sur le PMU avant de jouer</span>` : ""}</div>`;
+  return lock + `<div class="mut">Cotes PMU relevées à <b>${hhmm(r.odds_at)}</b>${stale ? ` <span class="stale">· il y a ${age >= 120 ? Math.floor(age / 60) + " h " + String(Math.round(age % 60)).padStart(2, "0") : Math.round(age) + " min"} : vérifiez la cote sur le PMU avant de jouer</span>` : ""}</div>`;
 }
 
 const parisToday = () => new Date().toLocaleDateString("en-CA", {timeZone: "Europe/Paris"});
@@ -424,7 +426,7 @@ async function detailImpl(id) {
       ${(r.long_absent || []).length ? `<div class="mut">⚠️ Longue absence (plus de 90 jours), classés normalement : ${r.long_absent.map(x => `n°${x.num} ${esc(x.name)} (${x.days} j)`).join(", ")}</div>` : ""}
       <div class="mut">Touchez un cheval pour voir sa musique, son entraîneur et ses lignes.</div></div>` + (expertBlock(r, true) ? `<div class="card">${expertBlock(r, true)}</div>` : "") + (trackBlock(r) ? `<div class="card">${trackBlock(r)}</div>` : "") + (oppBlock(r, true) ? `<div class="card">${oppBlock(r, true)}</div>` : "") + (outsiderBlock(r) ? `<div class="card">${outsiderBlock(r)}</div>` : "") + (comboBlock(r) ? `<div class="card">${comboBlock(r)}</div>` : "") +
     runners.map(x => `<div class="card runner" data-num="${x.num}" role="button" tabindex="0">
-      <div class="row"><span class="num">${x.num}</span><b class="sp">${esc(x.name)}</b> ${shoeMini(x, r.discipline)}
+      <div class="row"><span class="num">${x.num}</span><b class="sp">${esc(x.name)}</b> ${x.non_partant ? '<span class="ko">non partant</span>' : ""} ${shoeMini(x, r.discipline)}
         ${x.role ? `<span class="pill ${x.role}">${x.role}</span>` : ""}
         ${x.finish_pos ? `<span class="${x.finish_pos <= 3 ? "ok" : "mut"}">${x.finish_pos}ᵉ</span>` : ""}<span class="chev">›</span></div>
       <div class="mut">${esc(x.jockey || "")}${trainerRuns(x)} ${x.odds ? `<span class="cote">cote ${cote(x.odds)}</span>${trendIc(x.odds_trend)}` : '<span class="mut">cote N/C</span>'}${favTag(x)}</div>
@@ -581,7 +583,7 @@ async function reunionDetail(app, k) {
       if (!r) return `<div class="card"><b>C${m.course} ${esc(m.name || "")}</b><div class="mut">Détail indisponible.</div></div>`;
       const all = r.runners || [], rs = [...all].sort(cmp), fl = r.fav_lines;
       const top = [...all].sort((a, b) => (a.rank || 99) - (b.rank || 99)).slice(0, 3);
-      const pick = top.map((x, n) => `<div class="pk"><span class="mut">${n + 1}.</span> <span class="num">${x.num}</span> <b>${esc(x.name)}</b>${x.role ? ` <span class="pill ${x.role}">${x.role}</span>` : ""}
+      const pick = top.map((x, n) => `<div class="pk"><span class="mut">${n + 1}.</span> <span class="num">${x.num}</span> <b>${esc(x.name)}</b>${x.non_partant ? ' <span class="ko">non partant</span>' : ""}${x.role ? ` <span class="pill ${x.role}">${x.role}</span>` : ""}
         <span class="mut">${(x.confidence || 0).toFixed(0)}%</span>${x.odds ? ` <span class="cote">${cote(x.odds)}</span>` : ""}${x.finish_pos ? ` <span class="${x.finish_pos <= 3 ? "ok" : "mut"}">→ ${ordn(x.finish_pos)}</span>` : ""}${why(x)}</div>`).join("");
       const done = all.filter(x => x.finish_pos).sort((a, b) => a.finish_pos - b.finish_pos);
       const top3n = top.map(t => t.num);

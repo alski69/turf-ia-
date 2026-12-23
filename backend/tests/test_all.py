@@ -332,33 +332,6 @@ def test_kept_prediction_is_the_last_shown_before_start_without_non_runners(conn
     assert conn.execute("SELECT MAX(created_at) FROM predictions WHERE race_id=?", (rid,)).fetchone()[0] == before
 
 
-def test_published_race_is_frozen_five_minutes_before_start(conn, tmp_path):
-    import datetime as _dt
-    synthetic.simulate(conn, "PLAT", days=3, races_per_day=1, predict_from=999, start="2026-11-01")
-    rid, date = conn.execute("SELECT race_id, date FROM races ORDER BY date DESC LIMIT 1").fetchone()
-    at = lambda minutes: int((_dt.datetime.now(_dt.timezone.utc).timestamp() + minutes * 60) * 1000)
-    conn.execute("UPDATE races SET status='SCHEDULED', start_ts=? WHERE race_id=?", (at(60), rid))
-    conn.execute("UPDATE runners SET finish_pos=NULL WHERE race_id=?", (rid,))
-    read = lambda: json.loads((tmp_path / "races" / f"{rid}.json").read_text())
-    keys = lambda p: [(x["num"], x["rank"], x["p_win"], x["confidence"], x["odds"]) for x in p["runners"]]
-    export.export_day(conn, date, out=tmp_path, predict=False)
-    before = read()
-    assert not before["frozen"]
-    stored = conn.execute("SELECT * FROM predictions WHERE race_id=? ORDER BY num", (rid,)).fetchall()
-    conn.execute("UPDATE races SET start_ts=? WHERE race_id=?", (at(4), rid))        # à moins de 5 min
-    conn.execute("UPDATE runners SET odds=2+num*3 WHERE race_id=?", (rid,))          # les cotes bougent encore
-    export.export_day(conn, date, out=tmp_path, predict=True)
-    assert read()["frozen"] and keys(read()) == keys(before)
-    assert [tuple(r) for r in conn.execute("SELECT * FROM predictions WHERE race_id=? ORDER BY num", (rid,))] == [tuple(r) for r in stored]
-    num = before["runners"][0]["num"]                                                # départ retardé puis arrivée : toujours figé
-    conn.execute("UPDATE races SET start_ts=? WHERE race_id=?", (at(30), rid))
-    conn.execute("UPDATE runners SET finish_pos=1 WHERE race_id=? AND num=?", (rid, num))
-    export.export_day(conn, date, out=tmp_path, predict=True)
-    assert keys(read()) == keys(before) and read()["runners"][0]["finish_pos"] == 1
-    idx = json.loads((tmp_path / f"index-{date}.json").read_text())["races"]
-    assert next(r for r in idx if r["race_id"] == rid)["winner"] == num
-
-
 def test_leak_detector_flags_a_leaky_feature(conn):
     from turf import report
     names = engine.feature_names("PLAT")

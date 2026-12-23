@@ -55,10 +55,6 @@ CREATE TABLE IF NOT EXISTS predictions(
   heur_score REAL, gbm_p REAL, z_json TEXT, reasons_json TEXT, created_at TEXT,
   PRIMARY KEY(race_id, num));
 
--- dernière version publiée de chaque course ; frozen=1 : figée (5 min avant le départ), plus jamais recalculée
-CREATE TABLE IF NOT EXISTS published(
-  race_id TEXT PRIMARY KEY, payload BLOB NOT NULL, frozen INTEGER NOT NULL DEFAULT 0, saved_at TEXT);
-
 CREATE TABLE IF NOT EXISTS post_mortem(
   race_id TEXT NOT NULL, num INTEGER NOT NULL,
   pred_rank INTEGER, actual_pos INTEGER, tags TEXT, note TEXT,

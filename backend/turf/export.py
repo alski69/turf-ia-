@@ -1,6 +1,6 @@
 """Export JSON statique consommé par la PWA (hébergée gratuitement sur GitHub Pages)."""
 from __future__ import annotations
-import json, os, pathlib, zlib, datetime as dt
+import json, os, pathlib, datetime as dt
 from . import db, engine, config, music, opportunity, expert, outsider, synthese, shoes, combos
 from .features import trainer_context, race_inputs
 
@@ -93,45 +93,6 @@ def _shoe_change(conn, race, x):
     return shoes.change(last.get("shoes"), last.get("shoes_raw") is not None, x.get("shoes"))
 
 
-FREEZE_MS = 5 * 60 * 1000          # à partir de 5 minutes avant le départ, ce qui est publié pour la course ne change plus
-
-
-def _load_published(conn, rid):
-    row = conn.execute("SELECT payload, frozen FROM published WHERE race_id=?", (rid,)).fetchone()
-    return (json.loads(zlib.decompress(row["payload"])), bool(row["frozen"])) if row else (None, False)
-
-
-def _save_published(conn, rid, payload, frozen):
-    blob = zlib.compress(json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode())
-    db.upsert(conn, "published", {"race_id": rid, "payload": blob, "frozen": int(frozen),
-                                  "saved_at": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")})
-    conn.commit()
-
-
-def _results_only(conn, rid, payload):
-    """Course figée : on n'ajoute que ce qui s'est passé ensuite (arrivée, analyse, non-partant tardif, heure de départ).
-    Pronostic, cotes et blocs annexes restent ceux d'avant le gel."""
-    now = {x["num"]: x for x in db.rows(conn, "SELECT num, finish_pos, status FROM runners WHERE race_id=?", (rid,))}
-    pm = {x["num"]: x["tags"] for x in db.rows(conn, "SELECT num, tags FROM post_mortem WHERE race_id=?", (rid,))}
-    for d in payload["runners"]:
-        x = now.get(d["num"], {})
-        d.update({"finish_pos": x.get("finish_pos"), "post_mortem": pm.get(d["num"]), "non_partant": x.get("status") == "NON_PARTANT"})
-    payload["status"], payload["start_ts"] = conn.execute("SELECT status, start_ts FROM races WHERE race_id=?", (rid,)).fetchone()
-    payload["frozen"] = True
-    return payload
-
-
-def _summary(payload):
-    """Ligne de la course dans l'index du jour, tirée de ce qui est publié."""
-    skip = {"runners", "lines_by_horse", "fav_lines", "opportunities", "expert", "outsiders", "combos", "lines", "model"}
-    meta = {k: v for k, v in payload.items() if k not in skip}
-    runners, opp = payload["runners"], payload.get("opportunities")
-    return {**meta, "n": len(runners), "picks": [{"num": t["num"], "name": t["name"], "role": t["role"],
-                                                 "confidence": round(t["confidence"], 1), "odds": t.get("odds")} for t in runners[:3]],
-            "vuln": (opp or {}).get("vulnerability", {}).get("index") if isinstance(opp, dict) else None,
-            "winner": next((d["num"] for d in runners if d.get("finish_pos") == 1), None)}
-
-
 def export_day(conn, date_iso, out=None, predict=True, main=True):
     out = pathlib.Path(out or config.EXPORT_DIR)
     ids = db.rows(conn, "SELECT race_id FROM races WHERE date=? ORDER BY reunion, course", (date_iso,))
@@ -142,22 +103,14 @@ def export_day(conn, date_iso, out=None, predict=True, main=True):
         calib = {"base": {"n": 0}, "by_min": {}}
     for r in ids:
         rid = r["race_id"]
-        status, start_ts = conn.execute("SELECT status, start_ts FROM races WHERE race_id=?", (rid,)).fetchone()
-        locked = bool(start_ts) and _now_ms() >= start_ts - FREEZE_MS
-        saved, frozen = _load_published(conn, rid)
-        if saved and (frozen or locked):                  # figé : aucun recalcul, même si les cotes bougent encore
-            saved = _results_only(conn, rid, saved)
-            _save_published(conn, rid, saved, True)
-            _write(out / "races" / f"{rid}.json", saved)
-            summary.append(_summary(saved))
-            continue
         n = conn.execute("SELECT COUNT(*) FROM runners WHERE race_id=? AND status='PARTANT'", (rid,)).fetchone()[0]
         if n < 3:
             continue
-        # Le pronostic gardé (Mémoire, bilan, apprentissage) est la DERNIÈRE version publiée avant le gel (5 min avant le départ).
-        # Jamais après le gel, jamais une course réglée.
+        status, start_ts = conn.execute("SELECT status, start_ts FROM races WHERE race_id=?", (rid,)).fetchone()
+        # Le pronostic gardé (Mémoire, bilan, apprentissage) est la DERNIÈRE version affichée avant le départ : chaque publication
+        # antérieure au départ l'enregistre (relevés de cotes compris). Jamais après le départ, jamais une course réglée.
         if start_ts:
-            store = status != "SETTLED" and not locked
+            store = status != "SETTLED" and _now_ms() < start_ts
         else:
             store = predict and status != "SETTLED"
         res = engine.analyse_race(conn, rid, store=store)
@@ -239,13 +192,16 @@ def export_day(conn, date_iso, out=None, predict=True, main=True):
         meta["favorite"] = fav
         meta["odds_count"] = len(priced)
         meta["odds_at"] = race.get("odds_at")                    # heure (UTC) du dernier relevé des cotes : « cotes de 11:44 »
-        payload = {**meta, "frozen": locked, "runners": res["runners"], "lines_by_horse": lines_by_horse,
-                   "fav_lines": fav_lines, "opportunities": opp, "expert": exp, "outsiders": outs, "combos": cmb,
-                   "lines": [],           # compat. anciennes versions de l'app (ne plus l'utiliser)
-                   "model": res["model"]}
-        _save_published(conn, rid, payload, locked)
-        _write(out / "races" / f"{rid}.json", payload)
-        summary.append(_summary(payload))
+        _write(out / "races" / f"{rid}.json", {**meta, "runners": res["runners"], "lines_by_horse": lines_by_horse,
+                                                "fav_lines": fav_lines, "opportunities": opp, "expert": exp, "outsiders": outs, "combos": cmb,
+                                                "lines": [],           # compat. anciennes versions de l'app (ne plus l'utiliser)
+                                                "model": res["model"]})
+        top = res["runners"][:3]
+        summary.append({**meta, "n": len(res["runners"]), "picks": [{"num": t["num"], "name": t["name"], "role": t["role"],
+                         "confidence": round(t["confidence"], 1),
+                         "odds": info.get(t["num"], {}).get("odds")} for t in top],
+                        "vuln": (opp or {}).get("vulnerability", {}).get("index") if isinstance(opp, dict) else None,
+                        "winner": next((d["num"] for d in res["runners"] if d["finish_pos"] == 1), None)})
     if summary:
         idx = {"date": date_iso, "generated": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"), "races": summary}
         _write(out / f"index-{date_iso}.json", idx)               # un index par jour : les anciens écrans ne perdent plus leurs courses
@@ -259,8 +215,6 @@ def export_day(conn, date_iso, out=None, predict=True, main=True):
 
 def publish_day(conn, date_iso, out=None, predict=True):
     """Publie `date_iso` ET la veille (arrivées, lignes, résultats restent consultables, y compris sur un écran resté ouvert)."""
-    old = (dt.date.fromisoformat(date_iso) - dt.timedelta(days=10)).strftime("%Y%m%d")
-    conn.execute("DELETE FROM published WHERE race_id < ?", (old,))          # la base reste petite
     n = export_day(conn, date_iso, out=out, predict=predict)
     prev = (dt.date.fromisoformat(date_iso) - dt.timedelta(days=1)).isoformat()
     try:

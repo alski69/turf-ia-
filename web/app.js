@@ -379,6 +379,23 @@ function comboBlock(r) {
     <div class="mut">Lissé = tient compte du nombre de courses (peu de courses : ramené vers le taux normal). Normal = ce que ferait un partant moyen de ces courses. Pourcentages historiques du duo, pas une probabilité de gagner aujourd'hui.</div>
     <div class="mut">Repères historiques sur 3 ans (courses antérieures seulement) : ils n'entrent pas dans notre pronostic.</div></div>`;
 }
+// « À retenir » : les lignes (a battu la référence, en direct ou en indirect), puis, sous leur propre étiquette,
+// les chevaux jugés meilleurs qu'elle sur les adversaires communs (affichage seul : aucun calcul ne change)
+function retainBlock(r, all, fl) {
+  if (!fl) return "";
+  const lineTop = fl.top || [];
+  const lines = lineTop.map(n => {
+    const x = all.find(h => h.num === n), v = (fl.by_num || {})[String(n)];
+    return x && v ? `<div class="pk"><span class="num">${n}</span> <b>${esc(x.name)}</b> ${vsChip(x, fl)}${vsDetail({...v, direct: (v.direct || []).slice(0, 1), indirect: (v.indirect || []).slice(0, 1)}, fl)}</div>` : "";
+  }).join("");
+  const o = r.opportunities, sameRef = o && !o.error && o.ref && o.ref.num === fl.ref_num;
+  const better = !sameRef ? "" : Object.values(o.cross || {})
+    .filter(c => c.verdict === "SUPERIEUR" && !lineTop.includes(c.num) && all.some(h => h.num === c.num && !h.non_partant))
+    .sort((a, b) => b.score - a.score).slice(0, 3)
+    .map(c => `<div class="pk"><span class="num">${c.num}</span> <b>${esc(c.name)}</b> <span class="vs ok">meilleur face aux adversaires communs</span>
+      <div class="mut">${c.n_common} adversaires communs${(c.examples || []).length ? " : " + c.examples.map(e => esc(e.opp)).join(", ") : ""}${c.estimated_share > 0 ? " · en partie estimé" : ""}</div></div>`).join("");
+  return !lines && !better ? "" : `<div class="vsbox"><b>À retenir ${fl.ref_kind === "model" ? "face à notre n°1" : "face au favori"}</b>${lines}${better}</div>`;
+}
 function oppBlock(r, full) {
   const o = r.opportunities;
   if (!o || o.error || !o.vulnerability) return "";
@@ -592,10 +609,7 @@ async function reunionDetail(app, k) {
       const refLine = !fl ? "" : fl.ref_kind === "market"
         ? `<div class="mut">⭐ Favori du marché : <span class="num">${fl.ref_num}</span> <b>${esc(fl.ref_name || "")}</b> <span class="cote">${cote(fl.ref_odds)}</span></div>`
         : `<div class="mut">Cotes pas encore publiées : lignes calculées face à notre n°1, <span class="num">${fl.ref_num}</span> <b>${esc(fl.ref_name || "")}</b>.</div>`;
-      const tops = !fl || !(fl.top || []).length ? "" : `<div class="vsbox"><b>À retenir ${fl.ref_kind === "model" ? "face à notre n°1" : "face au favori"}</b>${fl.top.map(n => {
-        const x = all.find(h => h.num === n), v = (fl.by_num || {})[String(n)];
-        return x && v ? `<div class="pk"><span class="num">${n}</span> <b>${esc(x.name)}</b> ${vsChip(x, fl)}${vsDetail({...v, direct: (v.direct || []).slice(0, 1), indirect: (v.indirect || []).slice(0, 1)}, fl)}</div>` : "";
-      }).join("")}</div>`;
+      const tops = retainBlock(r, all, fl);
       return `<div class="card"><div class="row"><b>C${r.course}</b><span class="sp">${esc(r.name || "")}</span><span class="mut">${hhmm(r.start_ts)}</span>${done.length ? ' <span class="vs ok">terminée</span>' : ""}</div>
         <div class="mut">${dist(r.distance)} · ${LABEL[r.discipline] || ""} · ${esc(r.going || "")} · ${all.length} partants</div>
         ${oddsState(r)}

@@ -394,20 +394,22 @@ function retainBlock(r, all, fl) {
       <div class="mut">${c.n_common} adversaires communs${(c.examples || []).length ? " : " + c.examples.map(e => esc(e.opp)).join(", ") : ""}${c.estimated_share > 0 ? " · en partie estimé" : ""}</div></div>`).join("");
   return !lines && !better ? "" : `<div class="vsbox"><b>À retenir ${fl.ref_kind === "model" ? "face à notre n°1" : "face au favori"}</b>${lines}${better}</div>`;
 }
-// Courses hors PMU : cotes saisies à la main, gardées sur ce téléphone. Même mélange modèle × marché que le moteur (engine.py),
-// seulement quand TOUS les partants ont une cote. Rien n'est envoyé ni enregistré dans le bilan.
-const myOddsKey = id => "mesCotes:" + id;
-function myOdds(id) { try { return JSON.parse(localStorage.getItem(myOddsKey(id))) || {}; } catch (e) { return memOdds[id] || {}; } }
-const memOdds = {};
-function saveMyOdds(id, o) { memOdds[id] = o; try { localStorage.setItem(myOddsKey(id), JSON.stringify(o)); } catch (e) {} }
-const oddsVal = v => { const n = Number(String(v ?? "").trim().replace(",", ".")); return n > 1 ? n : 0; };
+// Courses hors PMU (pas de cotes) : on indique jusqu'à trois favoris (1er, 2e, 3e), gardés sur ce téléphone. Chacun reçoit la
+// part moyenne de victoires de son rang (mesurée sur 2 725 courses avec cotes au 23/12/2026), les autres se partagent le reste
+// selon le modèle ; puis même mélange modèle × marché que le moteur (engine.py). Rien n'est envoyé ni ajouté au bilan.
+const FAV_WIN = [0.307, 0.19, 0.144];
+const memFav = {};
+const myFavs = id => { if (id in memFav) return memFav[id]; try { const v = JSON.parse(localStorage.getItem("mesFavoris:" + id)); return Array.isArray(v) ? v : []; } catch (e) { return []; } };
+function saveMyFavs(id, v) { memFav[id] = v; try { localStorage.setItem("mesFavoris:" + id, JSON.stringify(v)); } catch (e) {} }
 const partantsOf = r => (r.runners || []).filter(x => !x.non_partant).sort((a, b) => a.num - b.num);
-function withMyOdds(r, odds) {
+function withMyFav(r, favs) {
   const xs = partantsOf(r), a = (r.model || {}).market_alpha ?? 1;
-  if (xs.length < 3 || !xs.every(x => oddsVal(odds[x.num]))) return null;
-  const inv = xs.map(x => 1 / oddsVal(odds[x.num])), si = inv.reduce((u, v) => u + v, 0);
-  const sm = xs.reduce((u, x) => u + x.p_win, 0);
-  let p = xs.map((x, i) => Math.pow(x.p_win / sm + 1e-9, a) * Math.pow(inv[i] / si, 1 - a));
+  const fs = favs.filter(n => xs.some(x => x.num === n)).slice(0, 3);
+  if (xs.length < 4 || !fs.length) return null;
+  const sm = xs.reduce((u, x) => u + x.p_win, 0), m = xs.map(x => x.p_win / sm);
+  const given = fs.reduce((u, n, i) => u + FAV_WIN[i], 0), rest = xs.reduce((u, x, i) => u + (fs.includes(x.num) ? 0 : m[i]), 0);
+  let p = xs.map((x, i) => { const k = fs.indexOf(x.num), q = k >= 0 ? FAV_WIN[k] : (1 - given) * m[i] / rest;
+    return Math.pow(m[i] + 1e-9, a) * Math.pow(q + 1e-9, 1 - a); });
   const sp = p.reduce((u, v) => u + v, 0); p = p.map(v => v / sp);
   // chance d'être dans les 3 premiers (calcul exact du même modèle que le moteur)
   const t3 = p.slice();
@@ -416,30 +418,33 @@ function withMyOdds(r, odds) {
     t3[j] += pi * pj / (1 - pi);
     p.forEach((pk, k) => { if (k !== i && k !== j) t3[k] += pi * (pj / (1 - pi)) * (pk / Math.max(1e-12, 1 - pi - pj)); });
   }));
-  return xs.map((x, i) => ({num: x.num, name: x.name, odds: oddsVal(odds[x.num]), p: p[i],
+  return xs.map((x, i) => ({num: x.num, name: x.name, p: p[i],
     confidence: Math.min(95, 100 * t3[i] * (0.55 + 0.45 * Math.min(1, (x.quality ?? 0) / 0.8)))})).sort((u, v) => v.p - u.p);
 }
-function myOddsResult(r, odds) {
-  const res = withMyOdds(r, odds), n = partantsOf(r), k = n.filter(x => oddsVal(odds[x.num])).length;
-  if (!res) return `<div class="mut">${k}/${n.length} cotes saisies : le pronostic avec tes cotes s'affiche quand elles y sont toutes.</div>`;
-  return `<b>Pronostic avec tes cotes</b>${res.slice(0, 3).map((x, i) => `<div class="pk"><span class="mut">${i + 1}.</span> <span class="num">${x.num}</span> <b>${esc(x.name)}</b> <span class="mut">${x.confidence.toFixed(0)}%</span> <span class="cote">${cote(x.odds)}</span></div>`).join("")}`;
+function myFavResult(r, favs) {
+  const res = withMyFav(r, favs);
+  if (!res) return "";
+  return `<b>Pronostic avec tes favoris (${favs.join(" · ")})</b>${res.slice(0, 3).map((x, i) => `<div class="pk"><span class="mut">${i + 1}.</span> <span class="num">${x.num}</span> <b>${esc(x.name)}</b>${favs.includes(x.num) ? " ⭐" : ""} <span class="mut">${x.confidence.toFixed(0)}%</span></div>`).join("")}`;
 }
-function myOddsBlock(r) {
+const favLabel = (n, favs) => favs.includes(n) ? `${n} (fav. ${favs.indexOf(n) + 1})` : `${n}`;
+function myFavBlock(r) {
   if (r.source !== "ZETURF" || r.status === "SETTLED" || partantsOf(r).some(x => x.finish_pos)) return "";
-  const odds = myOdds(r.race_id);
-  return `<div class="vsbox mesc" data-race="${esc(r.race_id)}"><div class="res">${myOddsResult(r, odds)}</div>
-    <details><summary>✏️ Entrer les cotes <span class="mut">(course étrangère)</span></summary>
-    ${partantsOf(r).map(x => `<label class="pk" style="display:flex;gap:8px;align-items:center"><span class="num">${x.num}</span><span style="flex:1">${esc(x.name)}</span>
-      <input type="text" inputmode="decimal" data-num="${x.num}" value="${esc(odds[x.num] || "")}" placeholder="cote" style="width:5em;font-size:16px"></label>`).join("")}
-    <div class="mut">Cote comme en France (ex. 3,5). Elle reste sur ce téléphone. Les autres blocs et le bilan restent calculés sans elle.</div></details></div>`;
+  const favs = myFavs(r.race_id);
+  return `<div class="vsbox mesc" data-race="${esc(r.race_id)}"><div class="res">${myFavResult(r, favs)}</div>
+    <details><summary>⭐ Ajouter les favoris <span class="mut">(course étrangère)</span></summary>
+    <div class="seg">${partantsOf(r).map(x => `<button type="button" class="${favs.includes(x.num) ? "on" : ""}" data-fav="${x.num}" style="min-width:42px">${favLabel(x.num, favs)}</button>`).join("")}</div>
+    <div class="mut">Touche les numéros dans l'ordre : 1er favori, puis 2e, puis 3e. Touche à nouveau pour enlever. Les autres blocs et le bilan restent calculés sans eux.</div></details></div>`;
 }
-function bindMyOdds(app, races) {
+function bindMyFav(app, races) {
   app.querySelectorAll(".mesc").forEach(box => {
     const r = races.find(x => x && String(x.race_id) === box.dataset.race);
     if (!r) return;
-    box.querySelectorAll("input").forEach(el => el.oninput = () => {
-      const o = myOdds(r.race_id); o[el.dataset.num] = el.value; saveMyOdds(r.race_id, o);
-      box.querySelector(".res").innerHTML = myOddsResult(r, o);
+    box.querySelectorAll("[data-fav]").forEach(el => el.onclick = () => {
+      const n = Number(el.dataset.fav), old = myFavs(r.race_id);
+      const favs = old.includes(n) ? old.filter(v => v !== n) : old.length < 3 ? [...old, n] : old;
+      saveMyFavs(r.race_id, favs);
+      box.querySelectorAll("[data-fav]").forEach(o => { const v = Number(o.dataset.fav); o.classList.toggle("on", favs.includes(v)); o.textContent = favLabel(v, favs); });
+      box.querySelector(".res").innerHTML = myFavResult(r, favs);
     });
   });
 }
@@ -662,7 +667,7 @@ async function reunionDetail(app, k) {
         ${oddsState(r)}
         ${r.source === "ZETURF" ? '<div class="vsbox warn">Course hors PMU (programme ZEturf) : <b>pronostic indicatif</b> (musique, poids, corde, âge, et lignes quand les chevaux se sont déjà croisés dans nos arrivées recueillies). Historique encore court : « Aucune ligne » signifie ici qu\'on ne les a pas vus ensemble. Pas de cotes.</div>' : ""}
         ${arrBlock}
-        <div class="vsbox"><b>Notre pronostic${r.source === "ZETURF" ? " (indicatif)" : ""}</b>${pick}</div>${myOddsBlock(r)}${refLine}${tops}${expertBlock(r, false)}${trackBlock(r)}${oppBlock(r, false)}${outsiderBlock(r)}${comboBlock(r)}
+        <div class="vsbox"><b>Notre pronostic${r.source === "ZETURF" ? " (indicatif)" : ""}</b>${pick}</div>${myFavBlock(r)}${refLine}${tops}${expertBlock(r, false)}${trackBlock(r)}${oppBlock(r, false)}${outsiderBlock(r)}${comboBlock(r)}
         <details class="vsbox parts" data-parts="${esc(r.race_id)}"${openParts.has(String(r.race_id)) ? " open" : ""}><summary>📋 Les partants <span class="mut">(${all.length}) · nos 5 premiers :</span>${sumNums(all.filter(x => x.rank).sort((a, b) => a.rank - b.rank).slice(0, 5), "pas encore de pronostic")}</summary>
         <table class="partants"><tr><th>N°</th><th>Cheval · jockey · musique</th><th>Cote</th><th>Conf.</th></tr>
         ${rs.map(x => `<tr class="rrow" data-id="${esc(r.race_id)}" data-num="${x.num}"><td><span class="num">${x.num}</span></td>
@@ -670,7 +675,7 @@ async function reunionDetail(app, k) {
           <td class="cote">${coteTd(x)}</td><td>${(x.confidence || 0).toFixed(0)}%<div class="mut">${x.rank ? x.rank + "ᵉ" : ""}</div></td></tr>`).join("")}</table></details></div>`;
     }).join("");
   $("#back").onclick = () => { state.reunion = null; state.pendingY = state.listY || 0; render(); };
-  bindMyOdds(app, full);
+  bindMyFav(app, full);
   app.querySelectorAll("[data-sort]").forEach(el => el.onclick = () => { state.sortMode = el.dataset.sort; state.pendingY = window.scrollY; render(); });
   app.querySelectorAll("details[data-parts]").forEach(el => el.ontoggle = () => { el.open ? openParts.add(el.dataset.parts) : openParts.delete(el.dataset.parts); });
   app.querySelectorAll("tr.rrow").forEach(el => el.onclick = () => { state.reunionY = window.scrollY; horse(el.dataset.id, Number(el.dataset.num)); });

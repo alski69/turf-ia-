@@ -78,3 +78,14 @@ Calculs refaits avec les réglages du 24/12 et les dernières cotes. Code : `out
 - plus un bonus de régularité sur plusieurs pistes PSF : coefficient appris sur la 1re moitié = 0 ; à 0,1 ou 0,2, podium légèrement moins bon sur la 2de moitié ;
 - lignes sur tous les hippodromes de plat : −0,0052 [−0,0126 ; +0,0024] (pas de gain net).
 Non déployé : cela changerait des pronostics, l'utilisateur a demandé de ne pas toucher au calcul.
+
+## Cotes ZEturf des courses hors PMU (2026-12-24) — AFFICHAGE SEUL, aucun pronostic modifié
+Source : pages « Évolution des cotes » de Canalturf (`collect/canalturf.py`), citée dans l'application. ZEturf ne donne ses cotes que par /api/, interdit aux robots.
+Conditions de Canalturf : robots non interdits, mais droits réservés sur le contenu. Lecture légère : la page du jour + les courses hors PMU partant dans les 3 h
+(toute la nuit à partir de 20 h), 2 s entre deux pages, 25 courses au plus, arrêt au premier refus du site.
+Les cotes vont dans la table `ze_odds` (un relevé par passage, gardé pour la mesure), jamais dans `runners.odds` : le moteur ne les voit pas.
+Contrôles : numéro et nom doivent concorder (80 % des partants au moins) ; marché fermé (tout à 300) = rien d'affiché.
+Fiabilité (23/12, 19 gagnants) : 14 cotes identiques au rapport ZEturf à 0,1 près, 5 différentes (la dernière mise à jour précède parfois les dernières mises).
+Première mesure, 35 courses des 23 et 24/12, cotes FINALES (donc optimiste) : n°1 gagnant 7 (nous), 11 (cotes), 10 (moitié-moitié) ; log-loss 2,281 / 1,855 / 1,989.
+À refaire avec les cotes relevées AVANT le départ (table `ze_odds`) sur beaucoup plus de courses avant de proposer de les utiliser dans le calcul.
+Retour en arrière : retirer les appels `foreign_odds()` de `cli.py`.

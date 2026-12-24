@@ -72,6 +72,25 @@ function oddsState(r, nRun) {
   return `<div class="mut">Cotes PMU relevées à <b>${hhmm(r.odds_at)}</b>${stale ? ` <span class="stale">· il y a ${age >= 120 ? Math.floor(age / 60) + " h " + String(Math.round(age % 60)).padStart(2, "0") : Math.round(age) + " min"} : vérifiez la cote sur le PMU avant de jouer</span>` : ""}</div>`;
 }
 
+// cotes ZEturf des courses hors PMU (relevées sur Canalturf) : affichage seul, notre pronostic n'en tient pas compte
+function withZ(r) {
+  const o = r && r.ze_odds && r.ze_odds.odds;
+  if (o) (r.runners || []).forEach(x => { x.zodds = o[x.num] ?? null; });
+  return r;
+}
+const coteZ = x => x.zodds ? `<span class="cote" title="cote ZEturf">cote ${cote(x.zodds)}</span>` : '<span class="mut">cote N/C</span>';
+function zOddsBlock(r) {
+  if (!r || r.source !== "ZETURF") return "";
+  const done = (r.runners || []).some(x => x.finish_pos), started = done || (r.start_ts && Date.now() >= r.start_ts);
+  const l = (r.runners || []).filter(x => x.zodds).sort((a, b) => a.zodds - b.zodds);
+  if (!l.length) return started ? "" : '<div class="mut">Cotes ZEturf : pas encore disponibles pour cette course.</div>';
+  const age = Math.round((Date.now() - new Date(r.ze_odds.at).getTime()) / 60000);
+  const old = !started && age > 30 ? ` <span class="stale">· il y a ${age >= 60 ? Math.floor(age / 60) + " h " + String(age % 60).padStart(2, "0") : age + " min"}</span>` : "";
+  return `<div class="vsbox zc"><b>Cotes ZEturf relevées à ${hhmm(r.ze_odds.at)}</b>${old}
+    <div>${l.slice(0, 3).map((x, i) => `${i ? "" : "⭐ "}<span class="num">${x.num}</span> <span class="cote">${cote(x.zodds)}</span>`).join(" · ")}</div>
+    <div class="mut">Source : Canalturf. Pour information : notre pronostic n'en tient pas compte.${started ? "" : " Elles peuvent beaucoup bouger juste avant le départ."}</div></div>`;
+}
+
 const parisToday = () => new Date().toLocaleDateString("en-CA", {timeZone: "Europe/Paris"});
 const addDays = (iso, n) => { const d = new Date(iso + "T12:00:00Z"); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
 const dayShort = d => new Date(d + "T12:00:00").toLocaleDateString("fr-FR", {weekday: "short", day: "numeric", month: "short"});
@@ -149,7 +168,7 @@ const dfr = iso => { const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso || ""); retu
 const dist = d => d ? Number(d).toLocaleString("fr-FR") + " m" : "";
 const nf1 = v => Number(v).toFixed(1).replace(".", ",");
 const trendIc = t => t === "down" ? ' <span class="ok" title="cote en baisse (soutenue)">↘</span>' : t === "up" ? ' <span class="ko" title="cote en hausse">↗</span>' : "";
-const coteTd = x => x.odds ? `<b>${cote(x.odds)}</b>${trendIc(x.odds_trend)}` : '<span class="mut" title="cote non communiquée pour l\'instant">N/C</span>';
+const coteTd = x => x.odds ? `<b>${cote(x.odds)}</b>${trendIc(x.odds_trend)}` : x.zodds ? `<b>${cote(x.zodds)}</b>` : '<span class="mut" title="cote non communiquée pour l\'instant">N/C</span>';
 const favTag = x => x.fav_rank === 1 ? ' <span class="fav" title="favori du marché">⭐ fav.</span>' : x.fav_rank && x.fav_rank <= 3 ? ` <span class="mut">${x.fav_rank}ᵉ fav.</span>` : "";
 const cote = v => (v == null || !isFinite(v)) ? "" : (v >= 100 ? Math.round(v) : nf1(v));
 
@@ -559,14 +578,14 @@ async function detailImpl(id) {
   app.innerHTML = "Chargement…";
   const r = raceCache[id] || await j(`data/races/${id}.json`);
   if (!r) { if (await refreshIfNew().catch(() => false)) { render(); return; } app.innerHTML = '<button class="back" id="back">← Retour</button><div class="card">Course indisponible (réseau ?). <button class="btn" id="retry">Réessayer</button></div>'; $("#back").onclick = render; $("#retry").onclick = () => detail(id); return; }
-  raceCache[id] = r;
+  raceCache[id] = withZ(r);
   const runners = r.runners || [];
   const maxp = Math.max(0.0001, ...runners.map(x => (x.p_pub ?? x.p_win) || 0));
   app.innerHTML = `<button class="back" id="back">← Retour</button>
     <div class="card"><div class="big">${esc(r.name || id)}</div>
       <div class="mut">${esc(r.hippodrome)} · ${dist(r.distance)} · ${LABEL[r.discipline] || ""} · ${esc(r.going || "")} ${r.start_mode && r.start_mode !== "NA" ? "· " + esc(r.start_mode.toLowerCase()) : ""}</div>
       <div class="mut">Départ ${hhmm(r.start_ts)} · Modèle ${esc(r.model && r.model.version)} · ${esc((r.model && r.model.mode) || "")} (GBM ${Math.round(((r.model && r.model.gbm_alpha) || 0) * 100)}%)</div>
-      ${oddsState(r)}
+      ${oddsState(r)}${zOddsBlock(r)}
       ${r.discipline === "PLAT" ? `<div class="mut">Lignes (plat) : uniquement les courses courues à ${esc(r.hippodrome)}.</div>` : ""}
       ${(r.long_absent || []).length ? `<div class="mut">⚠️ Longue absence (plus de 90 jours), classés normalement : ${r.long_absent.map(x => `n°${x.num} ${esc(x.name)} (${x.days} j)`).join(", ")}</div>` : ""}
       <div class="mut">Touchez un cheval pour voir sa musique, son entraîneur et ses lignes.</div></div>` + (expertBlock(r, true) ? `<div class="card">${expertBlock(r, true)}</div>` : "") + (trackBlock(r) ? `<div class="card">${trackBlock(r)}</div>` : "") + (oppBlock(r, true) ? `<div class="card">${oppBlock(r, true)}</div>` : "") + (watchBlock(r) ? `<div class="card">${watchBlock(r)}</div>` : "") + (outsiderBlock(r) ? `<div class="card">${outsiderBlock(r)}</div>` : "") + (comboBlock(r) ? `<div class="card">${comboBlock(r)}</div>` : "") +
@@ -574,7 +593,7 @@ async function detailImpl(id) {
       <div class="row"><span class="num">${x.num}</span><b class="sp">${esc(x.name)}</b> ${shoeMini(x, r.discipline)}
         ${x.role ? `<span class="pill ${x.role}">${x.role}</span>` : ""}
         ${x.finish_pos ? `<span class="${x.finish_pos <= 3 ? "ok" : "mut"}">${x.finish_pos}ᵉ</span>` : ""}<span class="chev">›</span></div>
-      <div class="mut">${esc(x.jockey || "")}${trainerRuns(x)} ${x.odds ? `<span class="cote">cote ${cote(x.odds)}</span>${trendIc(x.odds_trend)}` : '<span class="mut">cote N/C</span>'}${favTag(x)}</div>
+      <div class="mut">${esc(x.jockey || "")}${trainerRuns(x)} ${x.odds ? `<span class="cote">cote ${cote(x.odds)}</span>${trendIc(x.odds_trend)}` : coteZ(x)}${favTag(x)}</div>
       <div class="row" style="margin-top:4px"><span>Confiance <b>${(x.confidence || 0).toFixed(0)}%</b></span><span class="sp"></span>
         <span class="mut">Vict. ${pct((x.p_pub ?? x.p_win) || 0)} · Top3 ${pct(x.p_top3 || 0)}</span></div>
       <div class="bar"><i style="width:${(100 * ((x.p_pub ?? x.p_win) || 0) / maxp).toFixed(0)}%"></i></div>
@@ -631,7 +650,7 @@ function horseImpl(id, num) {
   app.innerHTML = `<button class="back" id="back">← ${esc(r.name || "Course")}</button>
     <div class="card"><div class="row"><span class="num">${x.num}</span><b class="big sp">${esc(x.name)}</b>
       ${x.role ? `<span class="pill ${x.role}">${x.role}</span>` : ""}${x.finish_pos ? `<span class="${x.finish_pos <= 3 ? "ok" : "mut"}">${x.finish_pos}ᵉ</span>` : ""}</div>
-      <div class="mut">${esc(x.jockey || "")} ${x.odds ? `<span class="cote">cote ${cote(x.odds)}</span>${trendIc(x.odds_trend)}` : '<span class="mut">cote N/C</span>'}${favTag(x)}</div>
+      <div class="mut">${esc(x.jockey || "")} ${x.odds ? `<span class="cote">cote ${cote(x.odds)}</span>${trendIc(x.odds_trend)}` : coteZ(x)}${favTag(x)}</div>
       ${synHtml(x)}${x.shoe_change ? `<div>${shoeChange(x)}</div>` : ""}
       <div class="row" style="margin-top:6px"><span>Confiance <b>${(x.confidence || 0).toFixed(0)}%</b></span><span class="sp"></span>
         <span class="mut">Vict. ${pct((x.p_pub ?? x.p_win) || 0)} · Top3 ${pct(x.p_top3 || 0)}</span></div>
@@ -716,9 +735,9 @@ async function reunionDetail(app, k) {
     delete raceCache[list[0].race_id];
     if (await refreshIfNew().catch(() => false)) { state.reunion = null; return render(); }
   }
-  full = full.map(r => r || null);
+  full = full.map(r => withZ(r) || null);
   const sm = state.sortMode || "num";
-  const cmp = {num: (a, b) => a.num - b.num, rank: (a, b) => (a.rank || 99) - (b.rank || 99), odds: (a, b) => (a.odds || 9999) - (b.odds || 9999)}[sm];
+  const cmp = {num: (a, b) => a.num - b.num, rank: (a, b) => (a.rank || 99) - (b.rank || 99), odds: (a, b) => (a.odds || a.zodds || 9999) - (b.odds || b.zodds || 9999)}[sm];
   app.innerHTML = `<button class="back" id="back">← Réunions</button><h2>R${esc(k)} · ${esc(list[0]?.hippodrome || "")}</h2>
     <div class="seg">Trier les partants par : ${Object.entries(SORTS).map(([m, l]) => `<button class="${m === sm ? "on" : ""}" data-sort="${m}">${l}</button>`).join("")}</div>` +
     (full.some(r => r && (r.runners || []).some(x => x.odds)) ? '<div class="mut" style="margin:4px 2px">Cotes PMU relevées plusieurs fois par jour (heure du dernier relevé sur chaque course) · ⭐ favori du marché · ↘ cote en baisse, ↗ en hausse · N/C = pas encore publiée.</div>'
@@ -729,10 +748,10 @@ async function reunionDetail(app, k) {
       const all = r.runners || [], rs = [...all].sort(cmp), fl = r.fav_lines;
       const top = [...all].sort((a, b) => (a.rank || 99) - (b.rank || 99)).slice(0, 3);
       const pick = top.map((x, n) => `<div class="pk"><span class="mut">${n + 1}.</span> <span class="num">${x.num}</span> <b>${esc(x.name)}</b>${x.role ? ` <span class="pill ${x.role}">${x.role}</span>` : ""}
-        <span class="mut">${(x.confidence || 0).toFixed(0)}%</span>${x.odds ? ` <span class="cote">${cote(x.odds)}</span>` : ""}${x.finish_pos ? ` <span class="${x.finish_pos <= 3 ? "ok" : "mut"}">→ ${ordn(x.finish_pos)}</span>` : ""}${why(x)}</div>`).join("");
+        <span class="mut">${(x.confidence || 0).toFixed(0)}%</span>${x.odds || x.zodds ? ` <span class="cote">${cote(x.odds || x.zodds)}</span>` : ""}${x.finish_pos ? ` <span class="${x.finish_pos <= 3 ? "ok" : "mut"}">→ ${ordn(x.finish_pos)}</span>` : ""}${why(x)}</div>`).join("");
       const done = all.filter(x => x.finish_pos).sort((a, b) => a.finish_pos - b.finish_pos);
       const top3n = top.map(t => t.num);
-      const arrBlock = !done.length ? "" : `<div class="vsbox arr"><b>🏁 Arrivée</b>${done.slice(0, 5).map(x => `<div class="pk">${ordn(x.finish_pos)} <span class="num">${x.num}</span> <b>${esc(x.name)}</b>${x.odds ? ` <span class="cote">${cote(x.odds)}</span>` : ""}${x.finish_pos <= 3 && top3n.includes(x.num) ? ' <span class="ok">✔ dans notre top 3</span>' : ""}</div>`).join("")}
+      const arrBlock = !done.length ? "" : `<div class="vsbox arr"><b>🏁 Arrivée</b>${done.slice(0, 5).map(x => `<div class="pk">${ordn(x.finish_pos)} <span class="num">${x.num}</span> <b>${esc(x.name)}</b>${x.odds || x.zodds ? ` <span class="cote">${cote(x.odds || x.zodds)}</span>` : ""}${x.finish_pos <= 3 && top3n.includes(x.num) ? ' <span class="ok">✔ dans notre top 3</span>' : ""}</div>`).join("")}
         <div class="mut">${done[0] && top[0] && done[0].num === top[0].num ? '<span class="ok">✔ notre n°1 a gagné</span>' : done[0] && top3n.includes(done[0].num) ? "le gagnant était dans notre top 3" : "le gagnant n'était pas dans notre top 3"}</div></div>`;
       const refLine = !fl ? "" : fl.ref_kind === "market"
         ? `<div class="mut">⭐ Favori du marché : <span class="num">${fl.ref_num}</span> <b>${esc(fl.ref_name || "")}</b> <span class="cote">${cote(fl.ref_odds)}</span></div>`
@@ -741,7 +760,8 @@ async function reunionDetail(app, k) {
       return `<div class="card"><div class="row"><b>C${r.course}</b><span class="sp">${esc(r.name || "")}</span><span class="mut">${hhmm(r.start_ts)}</span>${done.length ? ' <span class="vs ok">terminée</span>' : ""}</div>
         <div class="mut">${dist(r.distance)} · ${LABEL[r.discipline] || ""} · ${esc(r.going || "")} · ${all.length} partants</div>
         ${oddsState(r)}
-        ${r.source === "ZETURF" ? '<div class="vsbox warn">Course hors PMU (programme ZEturf) : <b>pronostic indicatif</b> (musique, poids, corde, âge, et lignes quand les chevaux se sont déjà croisés dans nos arrivées recueillies). Historique encore court : « Aucune ligne » signifie ici qu\'on ne les a pas vus ensemble. Pas de cotes.</div>' : ""}
+        ${r.source === "ZETURF" ? '<div class="vsbox warn">Course hors PMU (programme ZEturf) : <b>pronostic indicatif</b> (musique, poids, corde, âge, et lignes quand les chevaux se sont déjà croisés dans nos arrivées recueillies). Historique encore court : « Aucune ligne » signifie ici qu\'on ne les a pas vus ensemble.</div>' : ""}
+        ${zOddsBlock(r)}
         ${arrBlock}
         <div class="vsbox"><b>Notre pronostic${r.source === "ZETURF" ? " (indicatif)" : ""}</b>${pick}</div>${myFavBlock(r)}${refLine}${tops}${expertBlock(r, false)}${trackBlock(r)}${oppBlock(r, false)}${watchBlock(r)}${outsiderBlock(r)}${comboBlock(r)}
         <details class="vsbox parts" data-parts="${esc(r.race_id)}"${openParts.has(String(r.race_id)) ? " open" : ""}><summary>📋 Les partants <span class="mut">(${all.length}) · nos 5 premiers :</span>${sumNums(all.filter(x => x.rank).sort((a, b) => a.rank - b.rank).slice(0, 5), "pas encore de pronostic")}</summary>

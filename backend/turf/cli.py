@@ -34,6 +34,14 @@ def main(argv=None):
         from .collect import sources
         return sources.collect_all(conn, d, history)
 
+    def foreign_odds():
+        """Cotes des courses hors PMU : affichage seul, table à part ; jamais bloquant."""
+        try:
+            from .collect import canalturf
+            print(canalturf.refresh(conn))
+        except Exception as e:
+            print({"ze_odds": "indisponible", "error": str(e)})
+
     if a.cmd == "collect":
         print(collect_all(day, history=not a.no_history))
     elif a.cmd == "predict" or a.cmd == "export":
@@ -100,6 +108,7 @@ def main(argv=None):
             print(zeturf.collect_day(conn, day))
         except Exception as e:
             print({"zeturf_today": "indisponible", "error": str(e)})
+        foreign_odds()                           # dernières courses de la nuit (Amériques), encore affichées dans « Hier »
         print(collect_all(tomorrow))
         try:
             print(pmu().refresh_shoes(conn, tomorrow))        # ferrure exacte (plaqué compris) de la course précédente des partants
@@ -258,6 +267,7 @@ def main(argv=None):
                 print(zeturf.refresh_arrivals(conn, d))       # idem pour les réunions hors PMU
         except Exception as e:
             print({"zeturf_arrivals": "indisponible", "error": str(e)})
+        foreign_odds()
         print({"date": day, "races_exported": export.publish_day(conn, day, predict=False)}); export.export_stats(conn)
     elif a.cmd == "morning":                     # matin : derniers règlements + rafraîchit le jour (non-partants, cotes)
         yest = (dt.date.fromisoformat(day) - dt.timedelta(days=1)).isoformat()
@@ -271,6 +281,7 @@ def main(argv=None):
             print(pmu().refresh_shoes(conn, day))
         except Exception as e:
             print({"refresh_shoes": "indisponible", "error": str(e)})
+        foreign_odds()
         print({"date": day, "races_exported": export.publish_day(conn, day)}); export.export_stats(conn)
     elif a.cmd == "backfill":                    # amorçage : N derniers jours (résultats + historiques)
         for i in range(a.days, 0, -1):

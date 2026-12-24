@@ -1535,3 +1535,49 @@ def test_watch_is_information_only():
     for d in ("PLAT", "MONTE", "OBSTACLE"):
         assert outsider.watch({"discipline": d}, rn, z, info) is None
     assert outsider.watch({"discipline": "ATTELE"}, [{**d, "odds": None} for d in rn], z, info) == {"status": "no_odds", "candidates": []}
+
+
+def test_foreign_odds_are_display_only(conn, tmp_path):
+    """Cotes ZEturf (Canalturf) des courses hors PMU : bonnes courses, bons chevaux, et aucune influence sur ce qui est publié par ailleurs."""
+    import datetime as dt, json
+    from turf import export, db
+    from turf.collect import canalturf as ct, zeturf
+    meta, runners, _ = zeturf.parse_race((FX / "zeturf_race.html").read_text(), "2026-12-08", 10, 7)
+    now = dt.datetime(2026, 12, 8, 15, 0, tzinfo=dt.timezone.utc)
+    meta["start_ts"] = int((now + dt.timedelta(hours=2)).timestamp() * 1000)
+    late = {**meta, "race_id": "20261208_R10_C8", "course": 8, "start_ts": int((now + dt.timedelta(hours=5)).timestamp() * 1000)}
+    db.upsert(conn, "races", meta); db.upsert(conn, "races", late)
+    for r in runners:
+        db.upsert(conn, "runners", r); db.upsert(conn, "runners", {**r, "race_id": late["race_id"]})
+    conn.commit()
+    row = lambda c: (f'<a class="x" href="https://www.canalturf.com/pronostics-PMU/2026-12-08/h/42{c}_prix-x.html"><div class="row"><div class="col-xs-2">'
+                     f'<span class="badge badge-primary">{c}</span></div></div></a>')
+    listing = f'<h2>Réunion 1 - PAU</h2>{row(7)}<h2>Réunion 10 - CHILE</h2>{row(7).replace("427_", "999_")}{row(8)}'
+    assert ct.parse_day(listing, "2026-12-08")[(10, 7)] == "cotes/2026-12-08/h/999_prix-x.html"
+    n = len(runners)
+    page = lambda o, nm=lambda s: s: "".join(f'<span class="badge badge-primary">{r["num"]}</span><strong> {nm(r["name"])}</strong></p><p><strong>Cote à 00h00 :</strong><br/>'
+                                           f'PMU : 2.0<br/>ZEturf : {o}<br/></p>' for r in runners)
+    asked = []
+
+    class Site:
+        headers = {}
+        def __init__(self, odds): self.odds = odds
+        def get(self, url, timeout=None):
+            asked.append(url)
+            text = listing if "liste_pronostics" in url else self.odds
+            return type("R", (), {"text": text, "raise_for_status": lambda s: None})()
+    out = lambda d: json.loads((tmp_path / d / "races" / f"{meta['race_id']}.json").read_text())
+    export.export_day(conn, "2026-12-08", out=tmp_path / "a", predict=False)
+    assert out("a")["ze_odds"] is None
+    assert ct.refresh(conn, now, Site(page("300.0")), 0)["no_market"] == 1                       # personne n'a misé : rien d'affiché
+    assert ct.refresh(conn, now, Site(page(round(n * 0.8, 1), lambda s: "AUTRE " + s)), 0)["ze_odds"] == 0   # chevaux différents : écarté
+    asked.clear()
+    assert ct.refresh(conn, now, Site(page(round(n * 0.8, 1))), 0) == {"ze_odds": 1, "wanted": 1, "no_market": 0}
+    assert len(asked) == 2 and asked[1].endswith("999_prix-x.html")                              # la course qui part dans 5 h n'est pas demandée
+    before = [tuple(r) for r in conn.execute("SELECT * FROM runners")]
+    export.export_day(conn, "2026-12-08", out=tmp_path / "b", predict=False)
+    a, b = out("a"), out("b")
+    z = b.pop("ze_odds"); a.pop("ze_odds")
+    assert z["odds"] == {str(r["num"]): round(n * 0.8, 1) for r in runners} and z["at"].startswith("2026-12-08T15:00")
+    assert a == b and all(r["odds"] is None for r in b["runners"])                               # rien d'autre ne change
+    assert [tuple(r) for r in conn.execute("SELECT * FROM runners")] == before

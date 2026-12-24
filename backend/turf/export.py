@@ -194,6 +194,13 @@ def export_day(conn, date_iso, out=None, predict=True, main=True):
             cmb = combos.analyse(conn, race, rrows, res["runners"])
         except Exception as e:
             cmb = {"status": "error", "error": str(e)}
+        ze = None
+        if race.get("source") == "ZETURF":                        # cotes hors PMU : affichage seul, lues APRÈS tous les calculs, dans une table à part
+            try:
+                from .collect import canalturf
+                ze = canalturf.latest(conn, rid)
+            except Exception:
+                ze = None
         meta = {k: race[k] for k in ("race_id", "date", "reunion", "course", "hippodrome", "name", "discipline", "distance",
                                     "track_type", "going", "corde", "start_mode", "prize", "start_ts", "status", "source")}
         meta["weather"] = json.loads(race["weather_json"]) if race.get("weather_json") else None
@@ -203,7 +210,7 @@ def export_day(conn, date_iso, out=None, predict=True, main=True):
         meta["odds_count"] = len(priced)
         meta["odds_at"] = race.get("odds_at")                    # heure (UTC) du dernier relevé des cotes : « cotes de 11:44 »
         _write(out / "races" / f"{rid}.json", {**meta, "runners": res["runners"], "lines_by_horse": lines_by_horse,
-                                                "fav_lines": fav_lines, "opportunities": opp, "expert": exp, "expert_choice": choice, "outsiders": outs, "watch": wat, "combos": cmb,
+                                                "fav_lines": fav_lines, "opportunities": opp, "expert": exp, "expert_choice": choice, "ze_odds": ze, "outsiders": outs, "watch": wat, "combos": cmb,
                                                 "lines": [],           # compat. anciennes versions de l'app (ne plus l'utiliser)
                                                 "model": res["model"]})
         top = res["runners"][:3]

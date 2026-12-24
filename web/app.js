@@ -370,12 +370,12 @@ function comboBlock(r) {
       <div class="mut">${esc(e.trainer || "")} (entraîneur) × ${esc(e.jockey || "")}</div>
       <div>${rate("Ensemble", e.all)}</div>${e.here ? `<div>${rate("À " + esc(r.hippodrome || "cet hippodrome"), e.here)}</div>` : ""}
       ${e.all.n < 10 ? '<div class="mut">⚠️ Peu de courses ensemble : à prendre avec prudence.</div>' : ""}</div>`).join("");
-  return `<div class="vsbox cmb"><b>🏇 Déjà gagné ici avec le ${who} du jour <span class="mut">(3 meilleures chances)</span></b>
+  return `<details class="vsbox cmb"><summary>🏇 Déjà gagné ici avec le ${who} du jour ${sumNums(c.top3 || [], "aucun")}</summary>
     ${top || '<div class="mut">Aucun partant n\'a déjà gagné à ' + esc(r.hippodrome || "cet hippodrome") + " avec son " + who + " du jour.</div>"}
     <hr><b>🤝 Statistiques entraîneur × jockey du jour <span class="mut">(duos placés au moins 45 % du temps · 5 au plus)</span></b>
     ${duo || '<div class="mut">Aucun duo entraîneur × jockey placé au moins 45 % du temps dans cette course.</div>'}
     <div class="mut">Lissé = tient compte du nombre de courses (peu de courses : ramené vers le taux normal). Normal = ce que ferait un partant moyen de ces courses. Pourcentages historiques du duo, pas une probabilité de gagner aujourd'hui.</div>
-    <div class="mut">Repères historiques sur 3 ans (courses antérieures seulement) : ils n'entrent pas dans notre pronostic.</div></div>`;
+    <div class="mut">Repères historiques sur 3 ans (courses antérieures seulement) : ils n'entrent pas dans notre pronostic.</div></details>`;
 }
 // « À retenir » : les lignes (a battu la référence, en direct ou en indirect), puis, sous leur propre étiquette,
 // les chevaux jugés meilleurs qu'elle sur les adversaires communs (affichage seul : aucun calcul ne change)

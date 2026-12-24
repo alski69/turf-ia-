@@ -269,6 +269,7 @@ function chainLine(c, mine) {
 const rt = x => x && x.n ? `${x.top3}/${x.n} dans les 3` : "jamais";
 const lg = x => x.gap_L == null || x.gap_L === 0 ? "écart inconnu" : x.capped ? "plus de 6 L" : `${Math.abs(x.gap_L).toLocaleString("fr-FR")} L`;
 const HIPPO = {ok: ["ok", "✔", "même hippodrome"], vincennes: ["ok", "✔", "Vincennes"], "équivalent": ["fav", "≈", "piste comparable"], aucune: ["ko", "✖", "aucune référence"]};
+const sens = x => x.ahead ? '<span class="ok">devant</span>' : x.ahead === false ? '<span class="ko">derrière</span>' : '<span class="mut">partagé avec</span>';
 function expertSynth(e) {
   const sy = e.synthesis;
   if (!sy) return "";
@@ -285,6 +286,16 @@ function expertSynth(e) {
     <table class="synth-t"><tr><th>Favori</th><th title="distance ±300 m">Dist.</th><th title="même surface">Surf.</th><th title="hippodrome">Hipp.</th><th title="jockey / entraîneur">Hum.</th><th title="lignes gagnées / perdues">Lignes</th><th>Tournoi</th></tr>${rows}</table>
     <div class="podium">${pod}</div></div>`;
 }
+// tous les chevaux qui ont battu le favori, avec leur rang dans le tournoi : toujours visibles
+function expertChallengers(e) {
+  const c = e.challengers, f = e.favorites[0];
+  if (!c || !f) return "";
+  const who = e.source === "model" ? "notre n°1" : e.source === "mine" ? "ton 1er favori" : "le favori";
+  return `<div class="synth"><b>Ont battu ${who}</b> <span class="mut">(<span class="num">${f.num}</span> ${esc(f.name)})</span>
+    ${c.length ? c.map(x => `<div class="pk"><b>${ordn(x.rank)}</b> <span class="num">${x.num}</span> <b>${esc(x.name)}</b>${x.odds ? ` <span class="cote">${cote(x.odds)}</span>` : ""}
+      <span class="mut">${x.line === "directe" ? "✔ en direct" : "↪ indirectement"}${x.fav ? " · aussi favori" : ""} · ${x.duels_won}/${x.duels} duels</span></div>`).join("")
+      + '<div class="mut">Classés selon leur place dans le tournoi, où chacun affronte tous les partants.</div>' : '<div class="mut">Aucun partant.</div>'}</div>`;
+}
 function expertBlock(r, full) {
   const e = r.expert;
   if (!e || e.error || !e.ranking) return "";
@@ -294,15 +305,15 @@ function expertBlock(r, full) {
     const h = HIPPO[f.reference.coherence] || HIPPO.aucune, R = f.reference;
     const ref = R.same_track.n ? R.same_track : R.vincennes && R.vincennes.n ? R.vincennes : R.equivalent;
     const ls = f.line_summary || {direct: [], indirect: []};
-    const dl = ls.direct.slice(0, 6).map(x => `<div class="mut">• ${x.ahead ? '<span class="ok">devant</span>' : '<span class="ko">derrière</span>'} <span class="num">${x.vs}</span> ${esc(x.vs_name)} ${x.gap_L ? "de " : ""}${lg(x)} <span class="mut">(${x.gap_L ? "écart ramené à aujourd'hui · " : ""}${esc(x.last.date)} ${esc(x.last.hippodrome || "")} ${x.last.dist || ""} m${x.n > 1 ? ` · ${x.n} rencontres` : ""})</span></div>`).join("");
-    const il = ls.indirect.slice(0, 4).map(x => `<div class="mut">• ${x.ahead ? '<span class="ok">devant</span>' : '<span class="ko">derrière</span>'} <span class="num">${x.vs}</span> ${esc(x.vs_name)} via ${esc(x.via || "?")} <span class="mut">(indirecte : sens seulement)</span></div>`).join("");
+    const dl = ls.direct.slice(0, 6).map(x => `<div class="mut">• ${sens(x)} <span class="num">${x.vs}</span> ${esc(x.vs_name)} ${x.gap_L ? "de " : ""}${lg(x)} <span class="mut">(${x.gap_L ? "écart ramené à aujourd'hui · " : ""}${esc(x.last.date)} ${esc(x.last.hippodrome || "")} ${x.last.dist || ""} m${x.n > 1 ? ` · ${x.n} rencontres` : ""})</span></div>`).join("");
+    const il = ls.indirect.slice(0, 4).map(x => `<div class="mut">• ${sens(x)} <span class="num">${x.vs}</span> ${esc(x.vs_name)} via ${esc(x.via || "?")} <span class="mut">(indirecte : sens seulement)</span></div>`).join("");
     return `<div class="pk">${e.source === "model" ? `Notre ${f.fav_rank}ᵉ` : `${f.fav_rank}ᵉ favori`} <span class="num">${f.num}</span> <b>${esc(f.name)}</b>${f.odds ? ` <span class="cote">${cote(f.odds)}</span>` : ""}
       <div class="mut"><b>Cohérence</b> : distance ±300 m ${R.checks.distance ? "✔" : "✖"} · surface ${R.checks.surface == null ? "inconnue" : R.checks.surface ? "✔" : "✖"} · <span class="${h[0]}">${h[2]}</span> · ${rt(ref)}${ref.best ? `, meilleure place ${ordn(ref.best)}` : ""}${f.warning ? ` · <span class="ko">${esc(f.warning)}</span>` : ""}</div>
       <div class="mut"><b>Humain</b> : avec ${esc(f.human.jockey || "?")} ${rt(f.human.tandem)} · jockey/entraîneur ${esc(f.human.trainer || "?")} (12 mois) ${rt(f.human.jockey_trainer)}${f.human.habit != null ? ` (${Math.round(100 * f.human.habit)}% des montes de l'écurie)` : ""} · jockey 90 j ${rt(f.human.jockey90)}</div>
       <div class="mut"><b>Lignes</b> : ${ls.direct.length || ls.indirect.length ? "" : "aucune ligne avec les autres partants"}</div>${dl}${il}
       <div class="mut"><b>Tournoi</b> : ${f.duels_won}/${f.duels} duels gagnés</div></div>`;
   }).join("") + `<details><summary>Classement complet du tournoi</summary>${e.ranking.map((x, i) => `<div class="mut">${i + 1}. <span class="num">${x.num}</span> ${esc(x.name)} · ${pct(x.p)}${x.fav ? " · favori" : ""}</div>`).join("")}</details>`;
-  html += expertSynth(e);
+  html += expertSynth(e) + expertChallengers(e);
   if (full) html += `<div class="mut" style="margin-top:4px">Bloc séparé : notre pronostic n'est pas modifié. Trot : écarts convertis en longueurs (≈ 0,18 s par longueur).</div>`;
   return html + "</div>";
 }
@@ -470,32 +481,39 @@ function myFavAnalysis(r, favs) {
   if (!picked.length) return null;
   const pair = (a, b) => {
     const k = c.pairs[`${Math.min(a, b)}-${Math.max(a, b)}`], flip = a > b;
-    return {p: flip ? 1 - k.p : k.p, source: k.source, evidence: flip ? k.evidence.map(e => ({...e, edge_L: e.edge_L == null ? e.edge_L : -e.edge_L})) : k.evidence};
+    return {p: flip ? 1 - k.p : k.p, line_p: k.line_p == null ? null : flip ? 1 - k.line_p : k.line_p, source: k.source, evidence: flip ? k.evidence.map(e => ({...e, edge_L: e.edge_L == null ? e.edge_L : -e.edge_L})) : k.evidence};
   };
-  const duels = [], played = new Set();
-  const info = picked.map((a, i) => {
-    const h = c.horses[a], rec = [];
+  // comme sur le serveur : tes favoris ET tous ceux qui ont battu le 1er affrontent chacun tous les partants
+  const won = Object.fromEntries(Object.entries((c.beaten_by || {})[picked[0]] || {}).filter(([n]) => nums.includes(Number(n))));
+  const heads = [...picked, ...Object.keys(won).map(Number).filter(n => !picked.includes(n))];
+  const side = (up, down) => up > down ? true : up < down ? false : null;
+  const duels = [], played = new Set(), detail = {};
+  for (const a of heads) {
+    detail[a] = [];
     for (const b of nums) {
-      const key = `${Math.min(a, b)}-${Math.max(a, b)}`;
-      if (b === a || played.has(key)) continue;
-      played.add(key);
-      const d = pair(a, b), p = sig(logit(d.p) + 2 * h.bonus);
-      duels.push([a, b, p]);
-      rec.push({vs: b, vs_name: c.horses[b].name, p, source: d.source, evidence: d.evidence});
+      if (b === a) continue;
+      const key = `${Math.min(a, b)}-${Math.max(a, b)}`, d = pair(a, b);
+      const p = sig(logit(d.p) + 2 * (c.horses[a].bonus - (heads.includes(b) ? c.horses[b].bonus : 0)));
+      if (!played.has(key)) { played.add(key); duels.push([a, b, p]); }
+      detail[a].push({vs: b, vs_name: c.horses[b].name, p, source: d.source, line_p: d.line_p, evidence: d.evidence});
     }
-    const direct = rec.filter(d => d.source === "directe").map(d => {
-      const ev = d.evidence.filter(e => e.type === "directe"), gaps = ev.map(e => e.edge_L).filter(v => v != null);
-      const ahead = ev.filter(e => e.winner === a).length, behind = ev.length - ahead;
-      const g = gaps.length ? Math.round(10 * gaps.reduce((s, v) => s + v, 0) / gaps.length) / 10 : null;
+  }
+  const linesOf = a => {
+    const direct = detail[a].filter(d => d.source === "directe").map(d => {
+      const ev = d.evidence, gaps = ev.map(e => e.edge_L).filter(v => v != null);
+      const up = ev.filter(e => e.winner === a).length, g = gaps.length ? Math.round(10 * gaps.reduce((s, v) => s + v, 0) / gaps.length) / 10 : null;
       return {vs: d.vs, vs_name: d.vs_name, gap_L: g == null ? null : Math.max(-c.cap, Math.min(c.cap, g)), capped: g != null && Math.abs(g) > c.cap,
-              ahead: g ? g > 0 : ahead >= behind, n: ev.length, last: d.evidence[0]};
+              ahead: g ? g > 0 : side(up, ev.length - up), n: ev.length, last: ev[0]};
     });
-    const indirect = rec.filter(d => d.source === "indirecte").map(d => ({vs: d.vs, vs_name: d.vs_name, ahead: d.p > 0.5, via: d.evidence[0] && d.evidence[0].via}));
-    const all = [...direct, ...indirect], hs = h.human.score;
+    const indirect = detail[a].filter(d => d.source === "indirecte").map(d => ({vs: d.vs, vs_name: d.vs_name, ahead: side(d.line_p, 0.5), via: d.evidence[0] && d.evidence[0].via}));
+    const both = [...direct, ...indirect];
+    return {direct, indirect, beat: both.filter(x => x.ahead === true).length, lost: both.filter(x => x.ahead === false).length};
+  };
+  const wins = a => ({duels_won: detail[a].filter(d => d.p > 0.5).length, duels: detail[a].length});
+  const info = picked.map((a, i) => {
+    const h = c.horses[a], hs = h.human.score;
     return {num: a, name: h.name, odds: null, fav_rank: i + 1, warning: h.reference.has_reference ? null : "aucune référence comparable",
-            reference: h.reference, human: h.human, duels_won: rec.filter(d => d.p > 0.5).length, duels: rec.length,
-            human_level: hs > 0.03 ? 1 : hs < -0.03 ? -1 : 0,
-            line_summary: {direct, indirect, beat: all.filter(x => x.ahead).length, lost: all.filter(x => !x.ahead).length}};
+            reference: h.reference, human: h.human, ...wins(a), human_level: hs > 0.03 ? 1 : hs < -0.03 ? -1 : 0, line_summary: linesOf(a)};
   });
   let pi = Object.fromEntries(nums.map(n => [n, Math.max(c.horses[n].model, 1e-3)]));
   for (let it = 0; it < 200; it++) {
@@ -513,7 +531,8 @@ function myFavAnalysis(r, favs) {
   }
   const order = [...nums].sort((x, y) => pi[y] - pi[x]);
   const row = n => ({num: n, name: c.horses[n].name, p: pi[n], fav: picked.includes(n)});
-  return {source: "mine", favorites: info, ranking: order.map(row), top3: order.slice(0, 3),
+  const challengers = order.filter(n => won[n]).map(n => ({num: n, name: c.horses[n].name, odds: null, line: won[n], fav: picked.includes(n), rank: order.indexOf(n) + 1, p: pi[n], ...wins(n)}));
+  return {source: "mine", favorites: info, challengers, ranking: order.map(row), top3: order.slice(0, 3),
           synthesis: {favorites: info.map(f => ({num: f.num, name: f.name, fav_rank: f.fav_rank, odds: null, distance: f.reference.checks.distance,
             surface: f.reference.checks.surface, hippodrome: f.reference.coherence, human: f.human_level, beat: f.line_summary.beat,
             lost: f.line_summary.lost, duels_won: f.duels_won, duels: f.duels, tournament_rank: order.indexOf(f.num) + 1, p: pi[f.num]})),

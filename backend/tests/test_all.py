@@ -1581,3 +1581,38 @@ def test_foreign_odds_are_display_only(conn, tmp_path):
     assert z["odds"] == {str(r["num"]): round(n * 0.8, 1) for r in runners} and z["at"].startswith("2026-12-08T15:00")
     assert a == b and all(r["odds"] is None for r in b["runners"])                               # rien d'autre ne change
     assert [tuple(r) for r in conn.execute("SELECT * FROM runners")] == before
+
+
+def test_expert_tournament_includes_horses_that_beat_the_favourite(conn):
+    """Tournoi : les chevaux qui ont battu le 1er favori (direct ou indirect) y jouent tous leurs duels et restent tous visibles ; sens des lignes exact."""
+    import copy
+    from turf import export
+    from turf.features import race_inputs
+    synthetic.simulate(conn, "ATTELE", days=10, races_per_day=3, predict_from=999, start="2026-11-01")
+    rid = conn.execute("SELECT race_id FROM races ORDER BY date DESC, course LIMIT 1").fetchone()[0]
+    res = engine.analyse_race(conn, rid, store=False, use_gbm=False)
+    race, rrows = race_inputs(conn, rid)
+    R = res["runners"]
+    for i, d in enumerate(R):
+        d["odds"] = 2.0 + i
+    fav, last, mid, both = R[0]["num"], R[-1]["num"], R[-2]["num"], R[-3]["num"]
+    pair = lambda a, b: {"a": a, "b": b, "a_name": str(a), "b_name": str(b), "edge_a": 0.36, "unit": "s", "date": "2026-10-01", "hippodrome": "X", "dist": 2700, "place_a": 1, "place_b": 2}
+    chain = lambda a, x: {"a": a, "x": x, "via": "Maillon", "via_num": None, "d1": "2026-10-01", "h1": "X", "dist1": 2700, "d2": "2026-09-01", "h2": "Y", "dist2": 2700}
+    ld = {"pairs": [pair(last, fav)], "chains": [chain(mid, fav), chain(both, fav), chain(fav, both)]}
+    before = copy.deepcopy((R, rrows))
+    e = expert.analyse(conn, race, rrows, R, ld)
+    assert (R, rrows) == before                                                    # lecture seule : aucun pronostic touché
+    ch = {c["num"]: c for c in e["challengers"]}
+    fl = export.favorite_lines(fav, ld, {d["num"]: d["name"] for d in R}, {d["num"]: d["p_win"] for d in R})["by_num"]
+    assert set(ch) == {int(n) for n, v in fl.items() if v["status"].startswith("BEAT")} == {last, mid, both}   # les mêmes que « À retenir »
+    assert ch[last]["line"] == "directe" and ch[mid]["line"] == "indirecte"
+    assert all(c["duels"] == len(R) - 1 and len(e["duels"][str(n)]) == len(R) - 1 for n, c in ch.items())     # ils jouent tout le tournoi
+    ls = e["favorites"][0]["line_summary"]
+    assert {x["vs"]: x["ahead"] for x in ls["indirect"]} == {mid: False, both: None} and ls["direct"][0]["ahead"] is False
+    assert (ls["beat"], ls["lost"]) == (0, 2)                                       # avant : le favori était dit « devant » ceux qui l'ont battu
+    no = expert.analyse(conn, race, rrows, R, {})
+    assert no["challengers"] == []
+    rank = lambda x, n: next(i for i, r in enumerate(x["ranking"]) if r["num"] == n)
+    assert rank(e, last) < rank(no, last)                                          # avoir battu le favori fait remonter dans le tournoi
+    c = expert.choice_data(conn, race, rrows, R, ld)
+    assert c["beaten_by"][str(fav)] == {str(last): "directe", str(mid): "indirecte", str(both): "indirecte"}

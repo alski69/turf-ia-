@@ -8,9 +8,10 @@ Pour chaque course :
                   à ±300 m ? Avec quels résultats ?
  3. Facteur humain : tandem cheval/jockey, cheval/entraîneur, duo jockey/entraîneur (12 mois), forme du jockey (90 j).
  4. Lignes      : confrontations directes (avantage recalculé pour aujourd'hui) puis indirectes (A > B > X) face aux autres partants.
- 5. Tournoi     : chaque favori affronte chaque autre partant (et les autres favoris) en duel. Probabilité de duel :
+ 5. Tournoi     : les 3 favoris ET tous les chevaux qui ont battu le 1er favori (en ligne directe ou indirecte) affrontent chacun
+                  tous les autres partants en duel. Probabilité de duel :
                   lignes directes si elles existent, sinon ligne indirecte, sinon notre modèle (rapport des probabilités),
-                  ajustée par le facteur humain et la cohérence. Classement final par un modèle de Bradley-Terry
+                  ajustée par le facteur humain et la cohérence des deux chevaux. Classement final par un modèle de Bradley-Terry
                   (forces ajustées sur les seuls duels disputés, avec un léger rappel vers notre modèle pour rester stable).
 Les réglages (échelles, bonus) sont fixés à la main : la méthode est mesurée par backtest avant d'être crue.
 """
@@ -155,74 +156,84 @@ def bradley_terry(nums, duels, prior, iters=200):
     return pi
 
 
+def beaters(ref, line_data, nums):
+    """Partants qui ont battu `ref`, comme la case « À retenir » : {num: "directe" | "indirecte"} (la ligne directe prime)."""
+    out = {c["a"]: "indirecte" for c in line_data.get("chains", []) if c["x"] == ref and c["a"] in nums}
+    out.update({p["a"]: "directe" for p in line_data.get("pairs", []) if p["b"] == ref and p["a"] in nums})
+    return out
+
+
+def _line_summary(a, rec):
+    """Lignes d'un cheval face aux autres partants. ahead : True devant, False derrière, None partagé (autant dans chaque sens)."""
+    sense = lambda up, down: True if up > down else False if down > up else None
+    direct, indirect = [], []
+    for d in rec:
+        if d["source"] == "directe":                              # écart moyen, en longueurs
+            gaps = [e["edge_L"] for e in d["evidence"] if e.get("edge_L") is not None]
+            up = sum(1 for e in d["evidence"] if e["winner"] == a)
+            g = round(sum(gaps) / len(gaps), 1) if gaps else None
+            direct.append({"vs": d["vs"], "vs_name": d["vs_name"],
+                           "gap_L": None if g is None else max(-CAP_L, min(CAP_L, g)), "capped": g is not None and abs(g) > CAP_L,
+                           "ahead": (g > 0) if g else sense(up, len(d["evidence"]) - up), "n": len(d["evidence"]), "last": d["evidence"][0]})
+        elif d["source"] == "indirecte":                          # le SENS DES LIGNES, jamais la probabilité du duel (qui mêle notre modèle)
+            indirect.append({"vs": d["vs"], "vs_name": d["vs_name"], "ahead": sense(d["line_p"], 0.5), "via": d["evidence"][0].get("via")})
+    both = direct + indirect
+    return {"direct": direct, "indirect": indirect,
+            "beat": sum(1 for x in both if x["ahead"] is True), "lost": sum(1 for x in both if x["ahead"] is False)}
+
+
 def analyse(conn, race, rrows, out_runners, line_data):
     by = {r["num"]: r for r in rrows}
     if len(by) < 2:
         return None
     priced = sorted((d["odds"], d["num"]) for d in out_runners if d.get("odds") and d["num"] in by)
+    odds = {n: o for o, n in priced}
     model = {d["num"]: d["p_win"] for d in out_runners}
+    nums = sorted(by)
     # favoris : les cotes les plus basses (1, 2 ou 3 selon ce qui est coté) ; sans aucune cote, nos 3 premiers
     if priced:
         source, favs = "market", [n for _, n in priced[:3]]
     else:
         source, favs = "model", [d["num"] for d in sorted(out_runners, key=lambda d: d["rank"]) if d["num"] in by][:3]
-    hist = _history(conn, [by[n]["horse_key"] for n in favs if n in by], race["date"])
-    fav_info = []
-    for rank, n in enumerate(favs, 1):
-        r = by.get(n)
-        if not r:
-            continue
-        ref = references(hist.get(r["horse_key"], []), race)
-        hum = human(conn, race, r)
-        fav_info.append({"num": n, "name": r["name"], "odds": dict((b, a) for a, b in priced).get(n), "fav_rank": rank,
-                         "excluded": False, "warning": None if ref["has_reference"] else "aucune référence comparable",
-                         "reference": ref, "human": hum})
-    # tournoi : chaque favori contre tous les autres partants (et les autres favoris)
+    won = beaters(favs[0], line_data, set(nums))                  # ceux qui ont battu le 1er favori disputent le tournoi au même titre que lui
+    heads = favs + sorted(n for n in won if n not in favs)
+    hist = _history(conn, [by[n]["horse_key"] for n in heads], race["date"])
+    refs = {n: references(hist.get(by[n]["horse_key"], []), race) for n in heads}
+    hums = {n: human(conn, race, by[n]) for n in heads}
+    bonus = {n: hums[n]["score"] + COH_BONUS[refs[n]["coherence"]] for n in heads}
     duels, detail, played = [], {}, set()
-    for f in fav_info:
-        a = f["num"]
-        bonus = f["human"]["score"] + COH_BONUS[f["reference"]["coherence"]]
+    for a in heads:
         rec = []
-        for b in sorted(by):
-            if b == a or frozenset((a, b)) in played:
-                continue                                         # chaque duel entre favoris n'est joué qu'une fois
-            played.add(frozenset((a, b)))
+        for b in nums:
+            if b == a:
+                continue
             pm = model[a] / (model[a] + model[b])
             pl, ev = duel_lines(a, b, line_data, race["date"])
             p = pm if pl is None else W_LINES * pl + (1 - W_LINES) * pm
-            p = _sig(_logit(p) + 2 * bonus)
-            duels.append((a, b, p))
+            p = _sig(_logit(p) + 2 * (bonus[a] - bonus.get(b, 0.0)))
+            if frozenset((a, b)) not in played:                   # le classement ne compte chaque duel qu'une fois
+                played.add(frozenset((a, b)))
+                duels.append((a, b, p))
             rec.append({"vs": b, "vs_name": by[b]["name"], "p": round(p, 3), "source": "modèle" if pl is None else ev[0]["type"],
-                        "evidence": ev})
+                        "line_p": None if pl is None else round(pl, 3), "evidence": ev})
         detail[str(a)] = rec
-        f["duels_won"] = round(sum(1 for d in rec if d["p"] > 0.5), 1)
-        f["duels"] = len(rec)
-        f["lines"] = {"direct": sum(1 for d in rec if d["source"] == "directe"), "indirect": sum(1 for d in rec if d["source"] == "indirecte")}
-        # lignes directes : écart moyen (en longueurs, vu du favori) face à chaque adversaire croisé
-        direct = []
-        for d in rec:
-            gaps = [e["edge_L"] for e in d["evidence"] if e["type"] == "directe" and e.get("edge_L") is not None]
-            if d["source"] == "directe":
-                ahead = sum(1 for e in d["evidence"] if e["type"] == "directe" and e["winner"] == a)
-                behind = sum(1 for e in d["evidence"] if e["type"] == "directe" and e["winner"] != a)
-                g = round(sum(gaps) / len(gaps), 1) if gaps else None
-                direct.append({"vs": d["vs"], "vs_name": d["vs_name"],
-                               "gap_L": None if g is None else max(-CAP_L, min(CAP_L, g)), "capped": g is not None and abs(g) > CAP_L,
-                               "ahead": (g > 0) if g else ahead >= behind,
-                               "n": ahead + behind, "last": d["evidence"][0]})
-        indirect = [{"vs": d["vs"], "vs_name": d["vs_name"], "ahead": d["p"] > 0.5, "via": d["evidence"][0].get("via")}
-                    for d in rec if d["source"] == "indirecte"]
-        f["line_summary"] = {"direct": direct, "indirect": indirect,
-                             "beat": sum(1 for x in direct + indirect if x["ahead"]),
-                             "lost": sum(1 for x in direct + indirect if not x["ahead"])}
-        h = f["human"]["score"]
-        f["human_level"] = 1 if h > 0.03 else -1 if h < -0.03 else 0
-    nums = sorted(by)
     bt = bradley_terry(nums, duels, model)
     order = sorted(nums, key=lambda n: -bt[n])
+    pos = {n: i + 1 for i, n in enumerate(order)}
+    score = lambda a: {"duels_won": sum(1 for d in detail[str(a)] if d["p"] > 0.5), "duels": len(detail[str(a)])}
+    fav_info = []
+    for rank, n in enumerate(favs, 1):
+        rec, h = detail[str(n)], hums[n]["score"]
+        fav_info.append({"num": n, "name": by[n]["name"], "odds": odds.get(n), "fav_rank": rank,
+                         "excluded": False, "warning": None if refs[n]["has_reference"] else "aucune référence comparable",
+                         "reference": refs[n], "human": hums[n], **score(n),
+                         "lines": {"direct": sum(1 for d in rec if d["source"] == "directe"), "indirect": sum(1 for d in rec if d["source"] == "indirecte")},
+                         "line_summary": _line_summary(n, rec), "human_level": 1 if h > 0.03 else -1 if h < -0.03 else 0})
+    # tous ceux qui ont battu le 1er favori, dans l'ordre du tournoi : toujours affichés, quel que soit leur rang
+    challengers = [{"num": n, "name": by[n]["name"], "odds": odds.get(n), "line": won[n], "fav": n in favs, "rank": pos[n], "p": round(bt[n], 4), **score(n),
+                    **{k: v for k, v in _line_summary(n, detail[str(n)]).items() if k in ("beat", "lost")}} for n in order if n in won]
     top = order[:3]
     ranking = [{"num": n, "name": by[n]["name"], "p": round(bt[n], 4), "fav": n in favs, "excluded": False} for n in order]
-    pos = {n: i + 1 for i, n in enumerate(order)}
     # case de synthèse : un résumé par favori + le podium du tournoi
     synth = {"favorites": [{"num": f["num"], "name": f["name"], "fav_rank": f["fav_rank"], "odds": f["odds"],
                             "distance": f["reference"]["checks"]["distance"], "surface": f["reference"]["checks"]["surface"],
@@ -231,7 +242,7 @@ def analyse(conn, race, rrows, out_runners, line_data):
                             "duels_won": f["duels_won"], "duels": f["duels"], "tournament_rank": pos[f["num"]],
                             "p": round(bt[f["num"]], 4)} for f in fav_info],
              "podium": [{"num": n, "name": by[n]["name"], "p": round(bt[n], 4), "fav": n in favs} for n in top]}
-    return {"source": source, "favorites": fav_info, "ranking": ranking, "top3": top, "duels": detail, "synthesis": synth}
+    return {"source": source, "favorites": fav_info, "challengers": challengers, "ranking": ranking, "top3": top, "duels": detail, "synthesis": synth}
 
 
 # ------------------------------------------------------------ favoris choisis à la main (courses étrangères)
@@ -257,5 +268,6 @@ def choice_data(conn, race, rrows, out_runners, line_data):
             pm = model[a] / (model[a] + model[b])
             pl, ev = duel_lines(a, b, line_data, race["date"])
             pairs[f"{a}-{b}"] = {"p": pm if pl is None else W_LINES * pl + (1 - W_LINES) * pm,
-                                 "source": "modèle" if pl is None else ev[0]["type"], "evidence": ev}
-    return {"horses": horses, "pairs": pairs, "prior": PRIOR, "cap": CAP_L}
+                                 "source": "modèle" if pl is None else ev[0]["type"], "line_p": pl, "evidence": ev}
+    won = {str(n): {str(k): v for k, v in beaters(n, line_data, set(nums)).items()} for n in nums}      # qui a battu qui : le 1er favori saisi peut être n'importe lequel
+    return {"horses": horses, "pairs": pairs, "beaten_by": won, "prior": PRIOR, "cap": CAP_L}

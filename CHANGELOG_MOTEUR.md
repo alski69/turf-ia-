@@ -89,3 +89,14 @@ Fiabilité (23/12, 19 gagnants) : 14 cotes identiques au rapport ZEturf à 0,1 p
 Première mesure, 35 courses des 23 et 24/12, cotes FINALES (donc optimiste) : n°1 gagnant 7 (nous), 11 (cotes), 10 (moitié-moitié) ; log-loss 2,281 / 1,855 / 1,989.
 À refaire avec les cotes relevées AVANT le départ (table `ze_odds`) sur beaucoup plus de courses avant de proposer de les utiliser dans le calcul.
 Retour en arrière : retirer les appels `foreign_odds()` de `cli.py`.
+
+## 24/12/2026 — Méthode experte : les chevaux qui ont battu le favori disputent le tournoi (bloc séparé, pronostics inchangés)
+- Avant : seuls les 3 favoris jouaient tous leurs duels ; un cheval ayant battu le favori ne rencontrait que ces 3 favoris. Le sens d'une ligne indirecte était
+  déduit de la probabilité du duel (qui mêle notre modèle) : sur 80 chevaux ayant battu le favori indirectement (23-24/12), 74 étaient affichés « derrière » lui.
+- Après : les 3 favoris ET tous les partants ayant battu le 1er favori (direct ou indirect, mêmes chevaux que la case « À retenir ») affrontent chacun tous les partants ;
+  ils sont toujours affichés avec leur rang ; le sens affiché est celui des lignes ; les duels entre deux têtes tiennent compte du bonus des deux chevaux.
+- Mesure (21/10 → 23/12, n°1 du tournoi gagnant, avant → après) : trot 1 495 courses, log-loss −0,001 (IC contenant 0) ; galop 1 231 courses, 22,3 % → 21,4 %
+  (−0,8 pt [−1,6 ; −0,1]). Aucun gain de réussite démontré : c'est une correction d'affichage et de définition, pas une amélioration du pronostic.
+- Vérifié : 136 courses des 23-24/12, 0 différence en dehors de la méthode experte.
+- Piste mesurée, NON déployée : utiliser dans les duels nos probabilités publiées (avec les cotes) au lieu du modèle seul. Log-loss du tournoi −0,08 en trot
+  (deux moitiés de période), −0,11 [−0,12 ; −0,09] en galop ; le tournoi reste alors moins bon que notre pronostic.

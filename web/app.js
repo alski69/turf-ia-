@@ -269,7 +269,7 @@ function expertSynth(e) {
 function expertBlock(r, full) {
   const e = r.expert;
   if (!e || e.error || !e.ranking) return "";
-  const src = e.source === "model" ? "pas de cotes : nos 3 premiers servent de favoris" : `${e.favorites.length} favori${e.favorites.length > 1 ? "s" : ""} du marché`;
+  const src = e.source === "mine" ? "analyse de TES favoris" : e.source === "model" ? "pas de cotes : nos 3 premiers servent de favoris" : `${e.favorites.length} favori${e.favorites.length > 1 ? "s" : ""} du marché`;
   let html = `<div class="vsbox exp"><b>🏇 Méthode experte <span class="mut">(${src})</span></b>`;
   if (full) html += e.favorites.map(f => {
     const h = HIPPO[f.reference.coherence] || HIPPO.aucune, R = f.reference;
@@ -434,16 +434,81 @@ function withMyFav(r, favs) {
 function myFavResult(r, favs) {
   const res = withMyFav(r, favs);
   if (!res) return "";
-  return `<b>Pronostic avec tes favoris (${favs.join(" · ")})</b>${res.slice(0, 3).map((x, i) => `<div class="pk"><span class="mut">${i + 1}.</span> <span class="num">${x.num}</span> <b>${esc(x.name)}</b>${favs.includes(x.num) ? " ⭐" : ""} <span class="mut">${x.confidence.toFixed(0)}%</span></div>`).join("")}`;
+  return `<b>Pronostic avec tes favoris (${favs.join(" · ")})</b>${res.slice(0, 6).map((x, i) => `<div class="pk"><span class="mut">${i + 1}.</span> <span class="num">${x.num}</span> <b>${esc(x.name)}</b>${favs.includes(x.num) ? " ⭐" : ""} <span class="mut">${x.confidence.toFixed(0)}%</span></div>`).join("")}`;
 }
 const favLabel = (n, favs) => favs.includes(n) ? `${n} (fav. ${favs.indexOf(n) + 1})` : `${n}`;
+// analyse de TES favoris (courses étrangères) : même tournoi que la méthode experte, rejoué sur le téléphone
+function myFavAnalysis(r, favs) {
+  const c = r.expert_choice;
+  if (!c || !favs.length) return null;
+  const logit = p => Math.log(Math.min(Math.max(p, 1e-4), 1 - 1e-4) / (1 - Math.min(Math.max(p, 1e-4), 1 - 1e-4)));
+  const sig = x => 1 / (1 + Math.exp(-x));
+  const gone = new Set((r.runners || []).filter(x => x.non_partant).map(x => x.num));
+  const nums = Object.keys(c.horses).map(Number).filter(n => !gone.has(n)).sort((x, y) => x - y);
+  const picked = favs.filter(n => nums.includes(n));
+  if (!picked.length) return null;
+  const pair = (a, b) => {
+    const k = c.pairs[`${Math.min(a, b)}-${Math.max(a, b)}`], flip = a > b;
+    return {p: flip ? 1 - k.p : k.p, source: k.source, evidence: flip ? k.evidence.map(e => ({...e, edge_L: e.edge_L == null ? e.edge_L : -e.edge_L})) : k.evidence};
+  };
+  const duels = [], played = new Set();
+  const info = picked.map((a, i) => {
+    const h = c.horses[a], rec = [];
+    for (const b of nums) {
+      const key = `${Math.min(a, b)}-${Math.max(a, b)}`;
+      if (b === a || played.has(key)) continue;
+      played.add(key);
+      const d = pair(a, b), p = sig(logit(d.p) + 2 * h.bonus);
+      duels.push([a, b, p]);
+      rec.push({vs: b, vs_name: c.horses[b].name, p, source: d.source, evidence: d.evidence});
+    }
+    const direct = rec.filter(d => d.source === "directe").map(d => {
+      const ev = d.evidence.filter(e => e.type === "directe"), gaps = ev.map(e => e.edge_L).filter(v => v != null);
+      const ahead = ev.filter(e => e.winner === a).length, behind = ev.length - ahead;
+      const g = gaps.length ? Math.round(10 * gaps.reduce((s, v) => s + v, 0) / gaps.length) / 10 : null;
+      return {vs: d.vs, vs_name: d.vs_name, gap_L: g == null ? null : Math.max(-c.cap, Math.min(c.cap, g)), capped: g != null && Math.abs(g) > c.cap,
+              ahead: g ? g > 0 : ahead >= behind, n: ev.length, last: d.evidence[0]};
+    });
+    const indirect = rec.filter(d => d.source === "indirecte").map(d => ({vs: d.vs, vs_name: d.vs_name, ahead: d.p > 0.5, via: d.evidence[0] && d.evidence[0].via}));
+    const all = [...direct, ...indirect], hs = h.human.score;
+    return {num: a, name: h.name, odds: null, fav_rank: i + 1, warning: h.reference.has_reference ? null : "aucune référence comparable",
+            reference: h.reference, human: h.human, duels_won: rec.filter(d => d.p > 0.5).length, duels: rec.length,
+            human_level: hs > 0.03 ? 1 : hs < -0.03 ? -1 : 0,
+            line_summary: {direct, indirect, beat: all.filter(x => x.ahead).length, lost: all.filter(x => !x.ahead).length}};
+  });
+  let pi = Object.fromEntries(nums.map(n => [n, Math.max(c.horses[n].model, 1e-3)]));
+  for (let it = 0; it < 200; it++) {
+    const next = {};
+    for (const n of nums) {
+      let wins = c.prior * c.horses[n].model * nums.length, den = c.prior * nums.length;
+      for (const [i, j, p] of duels) {
+        if (n === i) { wins += p; den += 1 / (pi[i] + pi[j]); }
+        else if (n === j) { wins += 1 - p; den += 1 / (pi[i] + pi[j]); }
+      }
+      next[n] = Math.max(wins / den, 1e-6);
+    }
+    const s = Object.values(next).reduce((x, y) => x + y, 0);
+    pi = Object.fromEntries(nums.map(n => [n, next[n] / s]));
+  }
+  const order = [...nums].sort((x, y) => pi[y] - pi[x]);
+  const row = n => ({num: n, name: c.horses[n].name, p: pi[n], fav: picked.includes(n)});
+  return {source: "mine", favorites: info, ranking: order.map(row), top3: order.slice(0, 3),
+          synthesis: {favorites: info.map(f => ({num: f.num, name: f.name, fav_rank: f.fav_rank, odds: null, distance: f.reference.checks.distance,
+            surface: f.reference.checks.surface, hippodrome: f.reference.coherence, human: f.human_level, beat: f.line_summary.beat,
+            lost: f.line_summary.lost, duels_won: f.duels_won, duels: f.duels, tournament_rank: order.indexOf(f.num) + 1, p: pi[f.num]})),
+            podium: order.slice(0, 3).map(row)}};
+}
+function myFavExpert(r, favs) {
+  const e = myFavAnalysis(r, favs);
+  return e ? expertBlock({...r, expert: e}, true) : "";
+}
 function myFavBlock(r) {
   if (r.source !== "ZETURF" || r.status === "SETTLED" || partantsOf(r).some(x => x.finish_pos)) return "";
   const favs = myFavs(r.race_id);
-  return `<div class="vsbox mesc" data-race="${esc(r.race_id)}"><div class="res">${myFavResult(r, favs)}</div>
+  return `<div class="vsbox mesc" data-race="${esc(r.race_id)}">
     <details><summary>⭐ Ajouter les favoris <span class="mut">(course étrangère)</span></summary>
     <div class="seg">${partantsOf(r).map(x => `<button type="button" class="${favs.includes(x.num) ? "on" : ""}" data-fav="${x.num}" style="min-width:42px">${favLabel(x.num, favs)}</button>`).join("")}</div>
-    <div class="mut">Touche les numéros dans l'ordre : 1er favori, puis 2e, puis 3e. Touche à nouveau pour enlever. Les autres blocs et le bilan restent calculés sans eux.</div></details></div>`;
+    <div class="mut">Touche les numéros dans l'ordre : 1er favori, puis 2e, puis 3e. Touche à nouveau pour enlever. Les autres blocs et le bilan restent calculés sans eux.</div></details><div class="res">${myFavResult(r, favs)}</div><div class="ana">${myFavExpert(r, favs)}</div></div>`;
 }
 function bindMyFav(app, races) {
   app.querySelectorAll(".mesc").forEach(box => {
@@ -455,6 +520,7 @@ function bindMyFav(app, races) {
       saveMyFavs(r.race_id, favs);
       box.querySelectorAll("[data-fav]").forEach(o => { const v = Number(o.dataset.fav); o.classList.toggle("on", favs.includes(v)); o.textContent = favLabel(v, favs); });
       box.querySelector(".res").innerHTML = myFavResult(r, favs);
+      box.querySelector(".ana").innerHTML = myFavExpert(r, favs);
     });
   });
 }

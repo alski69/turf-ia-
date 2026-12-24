@@ -176,6 +176,12 @@ def export_day(conn, date_iso, out=None, predict=True, main=True):
             exp = expert.analyse(conn, race, rrows, res["runners"], line_data)
         except Exception as e:
             exp = {"error": str(e)}
+        choice = None
+        if race.get("source") == "ZETURF":                        # étranger : données pour l'analyse des favoris saisis à la main
+            try:
+                choice = expert.choice_data(conn, race, rrows, res["runners"], line_data)
+            except Exception:
+                choice = None
         try:                                                      # outsiders : bloc séparé, lecture seule, taux MESURÉS sur nos courses réelles
             outs = outsider.analyse(race, res["runners"], zmap, info, fav_lines, calib)
         except Exception as e:
@@ -197,7 +203,7 @@ def export_day(conn, date_iso, out=None, predict=True, main=True):
         meta["odds_count"] = len(priced)
         meta["odds_at"] = race.get("odds_at")                    # heure (UTC) du dernier relevé des cotes : « cotes de 11:44 »
         _write(out / "races" / f"{rid}.json", {**meta, "runners": res["runners"], "lines_by_horse": lines_by_horse,
-                                                "fav_lines": fav_lines, "opportunities": opp, "expert": exp, "outsiders": outs, "watch": wat, "combos": cmb,
+                                                "fav_lines": fav_lines, "opportunities": opp, "expert": exp, "expert_choice": choice, "outsiders": outs, "watch": wat, "combos": cmb,
                                                 "lines": [],           # compat. anciennes versions de l'app (ne plus l'utiliser)
                                                 "model": res["model"]})
         top = res["runners"][:3]

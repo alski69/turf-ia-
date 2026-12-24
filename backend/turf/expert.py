@@ -232,3 +232,30 @@ def analyse(conn, race, rrows, out_runners, line_data):
                             "p": round(bt[f["num"]], 4)} for f in fav_info],
              "podium": [{"num": n, "name": by[n]["name"], "p": round(bt[n], 4), "fav": n in favs} for n in top]}
     return {"source": source, "favorites": fav_info, "ranking": ranking, "top3": top, "duels": detail, "synthesis": synth}
+
+
+# ------------------------------------------------------------ favoris choisis à la main (courses étrangères)
+def choice_data(conn, race, rrows, out_runners, line_data):
+    """Tout ce qu'il faut pour que l'application rejoue le tournoi sur TROIS favoris saisis sur le téléphone.
+    Lecture seule : ne modifie ni probabilités, ni classement, ni la méthode experte existante."""
+    by = {r["num"]: r for r in rrows}
+    model = {d["num"]: d["p_win"] for d in out_runners if d["num"] in by}
+    nums = sorted(model)
+    if len(nums) < 2:
+        return None
+    hist = _history(conn, [by[n]["horse_key"] for n in nums], race["date"])
+    horses = {}
+    for n in nums:
+        r = by[n]
+        ref = references(hist.get(r["horse_key"], []), race)
+        hum = human(conn, race, r)
+        horses[str(n)] = {"name": r["name"], "model": model[n], "reference": ref, "human": hum,
+                          "bonus": hum["score"] + COH_BONUS[ref["coherence"]]}
+    pairs = {}
+    for i, a in enumerate(nums):
+        for b in nums[i + 1:]:
+            pm = model[a] / (model[a] + model[b])
+            pl, ev = duel_lines(a, b, line_data, race["date"])
+            pairs[f"{a}-{b}"] = {"p": pm if pl is None else W_LINES * pl + (1 - W_LINES) * pm,
+                                 "source": "modèle" if pl is None else ev[0]["type"], "evidence": ev}
+    return {"horses": horses, "pairs": pairs, "prior": PRIOR, "cap": CAP_L}

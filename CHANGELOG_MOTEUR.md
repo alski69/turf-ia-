@@ -63,3 +63,18 @@ Limites : poids et cotes finales ≠ version affichée à l'époque ; la part de
 Les blocs « opportunités », « méthode experte » et « déjà gagné ici » gardent leur propre rapprochement de noms (`hippo_key`), inchangé.
 Retour en arrière : `HIPPO_ALIAS_DISCS = ()` dans `db.py`.
 L'application « bis » lit les mêmes données publiées : elle reçoit la même correction (accord de l'utilisateur, 2026-12-24).
+
+## Case « À surveiller » — ATTELÉ uniquement (2026-12-24), information à part : aucun pronostic, classement, poids ni étiquette modifié
+Constat : en attelé, les chevaux cotés 8 à 25 et classés 7e ou plus loin sont sous-estimés (1 001 courses du 21/10 au 06/12, non utilisées pour trouver l'idée) :
+placés 21,1 % contre 15,7 % prévus (écart +5,5 pt [+3,5 ; +7,5]). Rien de net en plat, monté, obstacle.
+Élargir l'étiquette OUTSIDER a été écarté : ces chevaux sont placés moins souvent que nos OUTSIDER (29,3 %). Avec au moins 3 signaux du bloc « Outsiders » :
+24,5 % placés (364 chevaux, environ 1 toutes les 3 courses), écart avec les OUTSIDER −4,8 pt [−9,7 ; +0,1]. Aucun gain démontré aux paris.
+Calculs refaits avec les réglages du 24/12 et les dernières cotes. Code : `outsider.watch`, clé `watch` du JSON de course. Retour en arrière : `WATCH_DISC = None`.
+
+## Lignes sur toutes les pistes PSF françaises — mesuré, NON déployé (2026-12-24)
+479 courses de plat PSF en France (21/10 → 23/12), mêmes poids, mêmes cotes ; écart contre la production, IC 95 % bootstrap :
+- lignes sur toutes les pistes PSF : log-loss gagnant −0,0084 [−0,0142 ; −0,0029], podium −0,0003 [−0,0031 ; +0,0025], n°1 gagnant 114 → 116 courses ;
+- plus la corde opposée comptée moitié : +0,0014 [0,0000 ; +0,0028] (pas de gain) ; corde opposée ignorée : +0,0066 [+0,0027 ; +0,0108] (moins bon) ;
+- plus un bonus de régularité sur plusieurs pistes PSF : coefficient appris sur la 1re moitié = 0 ; à 0,1 ou 0,2, podium légèrement moins bon sur la 2de moitié ;
+- lignes sur tous les hippodromes de plat : −0,0052 [−0,0126 ; +0,0024] (pas de gain net).
+Non déployé : cela changerait des pronostics, l'utilisateur a demandé de ne pas toucher au calcul.

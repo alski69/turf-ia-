@@ -1515,3 +1515,23 @@ def test_late_arrivals_of_previous_day_are_fetched(conn, monkeypatch, tmp_path, 
     race = json.loads((tmp_path / "out" / "races" / f"{rid}.json").read_text())
     assert {r["num"]: r["finish_pos"] for r in race["runners"]} == {1: 2, 2: 3, 3: 1}
     assert [tuple(r) for r in conn.execute("SELECT * FROM predictions")] == before
+
+
+def test_watch_is_information_only():
+    """« À surveiller » : attelé seulement, cote 8-25, 7e ou plus loin, 3 signaux au moins ; ne modifie rien des chevaux reçus."""
+    import copy
+    from turf import outsider
+    good = {"place_rate": 1.0, "dist_apt": 1.0, "trainer_rate": 1.0}
+    rn = [{"num": n, "name": f"H{n}", "rank": n, "odds": o, "role": role, "p_win": 0.02, "odds_trend": None}
+          for n, o, role in ((1, 3.0, "BASE"), (6, 12.0, None), (7, 17.0, None), (8, 24.9, "TOCARD"), (9, 25.0, None), (10, 7.9, None), (11, 15.0, "OUTSIDER"), (12, 15.0, None), (13, 15.0, None), (14, None, None))]
+    z = {d["num"]: dict(good) for d in rn}
+    z[12] = {"place_rate": 1.0, "dist_apt": 1.0}                                       # 2 signaux : non
+    z[13]["dq_rate"] = -1.0                                                            # fautes fréquentes : écarté
+    info = {d["num"]: {"nb_races": 9} for d in rn}
+    before = copy.deepcopy((rn, z, info))
+    w = outsider.watch({"discipline": "ATTELE"}, rn, z, info)
+    assert w["status"] == "ok" and [c["num"] for c in w["candidates"]] == [7, 8] and len(w["candidates"][0]["signals"]) == 3
+    assert (rn, z, info) == before
+    for d in ("PLAT", "MONTE", "OBSTACLE"):
+        assert outsider.watch({"discipline": d}, rn, z, info) is None
+    assert outsider.watch({"discipline": "ATTELE"}, [{**d, "odds": None} for d in rn], z, info) == {"status": "no_odds", "candidates": []}

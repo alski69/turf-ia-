@@ -180,6 +180,10 @@ def export_day(conn, date_iso, out=None, predict=True, main=True):
             outs = outsider.analyse(race, res["runners"], zmap, info, fav_lines, calib)
         except Exception as e:
             outs = {"status": "error", "error": str(e)}
+        try:                                                      # « À surveiller » (attelé) : information à part, lecture seule
+            wat = outsider.watch(race, res["runners"], zmap, info)
+        except Exception as e:
+            wat = {"status": "error", "error": str(e)}
         try:                                                      # repères cheval × jockey × entraîneur × hippodrome : bloc séparé, lecture seule
             cmb = combos.analyse(conn, race, rrows, res["runners"])
         except Exception as e:
@@ -193,7 +197,7 @@ def export_day(conn, date_iso, out=None, predict=True, main=True):
         meta["odds_count"] = len(priced)
         meta["odds_at"] = race.get("odds_at")                    # heure (UTC) du dernier relevé des cotes : « cotes de 11:44 »
         _write(out / "races" / f"{rid}.json", {**meta, "runners": res["runners"], "lines_by_horse": lines_by_horse,
-                                                "fav_lines": fav_lines, "opportunities": opp, "expert": exp, "outsiders": outs, "combos": cmb,
+                                                "fav_lines": fav_lines, "opportunities": opp, "expert": exp, "outsiders": outs, "watch": wat, "combos": cmb,
                                                 "lines": [],           # compat. anciennes versions de l'app (ne plus l'utiliser)
                                                 "model": res["model"]})
         top = res["runners"][:3]

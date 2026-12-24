@@ -124,3 +124,27 @@ def analyse(race, runners, zmap, rrows, fav_lines, calib):
     cands.sort(key=lambda c: (-c["score"], -len(c["bonus"]), -(c["odds"] or 0)))
     return {"status": "ok", "candidates": cands[:3], "max_score": len(SIGNALS), "min_score": MIN_SIGNALS,
             "base": {b: {"n": v.get("n", 0), "placed_rate": v.get("placed_rate"), "win_rate": v.get("win_rate")} for b, v in (calib.get("base") or {}).items()}}
+
+
+# « À surveiller » (attelé) : chevaux cotés 8 à 25 que notre classement met 7e ou plus loin, mais qui réunissent au moins 3 signaux.
+# Mesure sur 1 001 courses d'attelé (2026-10-21 -> 2026-12-06, non utilisées pour trouver la règle) : 24,5 % placés (364 chevaux),
+# contre 29,3 % pour nos étiquettes OUTSIDER. Pas d'effet net en plat, monté, obstacle : attelé seulement. Voir CHANGELOG_MOTEUR.md.
+WATCH_DISC, WATCH_ODDS, WATCH_RANK, WATCH_SIGNALS = "ATTELE", (8.0, 25.0), 7, 3
+
+
+def watch(race, runners, zmap, rrows):
+    """Information à part, en lecture seule : ne modifie ni probabilités, ni classement, ni rôles. None hors attelé."""
+    if race.get("discipline") != WATCH_DISC:
+        return None
+    if not any(d.get("odds") for d in runners):
+        return {"status": "no_odds", "candidates": []}
+    out = []
+    for d in sorted(runners, key=lambda d: d.get("rank") or 99):
+        if d.get("role") in ("BASE", "OUTSIDER") or not d.get("odds") or not WATCH_ODDS[0] <= d["odds"] < WATCH_ODDS[1] or (d.get("rank") or 0) < WATCH_RANK:
+            continue
+        z = zmap.get(d["num"]) or {}
+        hit = score(d, z)
+        if len(hit) < WATCH_SIGNALS or _veto(d, z, rrows.get(d["num"])):
+            continue
+        out.append({"num": d["num"], "name": d["name"], "odds": d["odds"], "rank": d["rank"], "signals": [lab for k, lab, _ in SIGNALS if k in hit]})
+    return {"status": "ok", "candidates": out}

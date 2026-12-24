@@ -288,7 +288,7 @@ function expertSynth(e) {
 function expertBlock(r, full) {
   const e = r.expert;
   if (!e || e.error || !e.ranking) return "";
-  const src = e.source === "mine" ? "analyse de TES favoris" : e.source === "model" ? "pas de cotes : nos 3 premiers servent de favoris" : `${e.favorites.length} favori${e.favorites.length > 1 ? "s" : ""} du marché`;
+  const src = e.source === "mine" ? "analyse de TES favoris" : e.source === "model" ? r.source === "ZETURF" ? "nos 3 premiers servent de favoris" : "pas de cotes : nos 3 premiers servent de favoris" : `${e.favorites.length} favori${e.favorites.length > 1 ? "s" : ""} du marché`;
   let html = `<div class="vsbox exp"><b>🏇 Méthode experte <span class="mut">(${src})</span></b>`;
   if (full) html += e.favorites.map(f => {
     const h = HIPPO[f.reference.coherence] || HIPPO.aucune, R = f.reference;
@@ -755,7 +755,7 @@ async function reunionDetail(app, k) {
         <div class="mut">${done[0] && top[0] && done[0].num === top[0].num ? '<span class="ok">✔ notre n°1 a gagné</span>' : done[0] && top3n.includes(done[0].num) ? "le gagnant était dans notre top 3" : "le gagnant n'était pas dans notre top 3"}</div></div>`;
       const refLine = !fl ? "" : fl.ref_kind === "market"
         ? `<div class="mut">⭐ Favori du marché : <span class="num">${fl.ref_num}</span> <b>${esc(fl.ref_name || "")}</b> <span class="cote">${cote(fl.ref_odds)}</span></div>`
-        : `<div class="mut">Cotes pas encore publiées : lignes calculées face à notre n°1, <span class="num">${fl.ref_num}</span> <b>${esc(fl.ref_name || "")}</b>.</div>`;
+        : `<div class="mut">${r.source === "ZETURF" ? "Lignes" : "Cotes pas encore publiées : lignes"} calculées face à notre n°1, <span class="num">${fl.ref_num}</span> <b>${esc(fl.ref_name || "")}</b>.</div>`;
       const tops = retainBlock(r, all, fl);
       return `<div class="card"><div class="row"><b>C${r.course}</b><span class="sp">${esc(r.name || "")}</span><span class="mut">${hhmm(r.start_ts)}</span>${done.length ? ' <span class="vs ok">terminée</span>' : ""}</div>
         <div class="mut">${dist(r.distance)} · ${LABEL[r.discipline] || ""} · ${esc(r.going || "")} · ${all.length} partants</div>

@@ -62,3 +62,4 @@ Contrôle : aucune arrivée testée ne figurait dans l'historique 1 à 3 jours a
 Limites : poids et cotes finales ≠ version affichée à l'époque ; la part de chaque variable (lignes, affinité) n'a pas été isolée.
 Les blocs « opportunités », « méthode experte » et « déjà gagné ici » gardent leur propre rapprochement de noms (`hippo_key`), inchangé.
 Retour en arrière : `HIPPO_ALIAS_DISCS = ()` dans `db.py`.
+L'application « bis » lit les mêmes données publiées : elle reçoit la même correction (accord de l'utilisateur, 2026-12-24).

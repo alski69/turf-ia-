@@ -410,7 +410,9 @@ function comboBlock(r) {
 // les chevaux jugés meilleurs qu'elle sur les adversaires communs (affichage seul : aucun calcul ne change)
 function retainBlock(r, all, fl) {
   if (!fl) return "";
-  const lineTop = fl.top || [];
+  // TOUS les partants qui ont battu la référence : en direct d'abord, puis en indirect, chaque groupe dans l'ordre de notre classement
+  const beat = x => ({BEAT_DIRECT: 1, BEAT_INDIRECT: 2})[((fl.by_num || {})[String(x.num)] || {}).status];
+  const lineTop = all.filter(x => beat(x) && !x.non_partant).sort((a, b) => beat(a) - beat(b) || (a.rank || 99) - (b.rank || 99)).map(x => x.num);
   const lines = lineTop.map(n => {
     const x = all.find(h => h.num === n), v = (fl.by_num || {})[String(n)];
     return x && v ? `<div class="pk"><span class="num">${n}</span> <b>${esc(x.name)}</b> ${vsChip(x, fl)}${vsDetail({...v, direct: (v.direct || []).slice(0, 1), indirect: (v.indirect || []).slice(0, 1)}, fl)}</div>` : "";

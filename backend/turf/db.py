@@ -1,4 +1,4 @@
-import sqlite3, pathlib, re, unicodedata
+import json, sqlite3, pathlib, re, unicodedata
 from . import config
 
 SCHEMA = pathlib.Path(__file__).with_name("schema.sql")
@@ -175,14 +175,26 @@ def hippo_key(name):
     return re.sub(r"[^A-Z0-9]", "", _HIPPO_PREFIX.sub("", s))
 
 
-def hippo_variants(conn, name):
-    """Toutes les graphies de `name` présentes dans nos tables (courses du jour et historique)."""
+# Pistes dont l'historique porte un autre nom que le PMU (« TOULOUSE »/« LA CEPIERE », « CAGNES SUR MER »/« CAGNES/MER »...).
+# Appliqué au calcul du PLAT seulement : gain mesuré en plat, aucun en attelé (voir CHANGELOG_MOTEUR.md). () = retour à l'ancien calcul.
+HIPPO_ALIAS_DISCS = ("PLAT",)
+_HIPPO_ALIAS = json.loads(pathlib.Path(__file__).with_name("hippo_alias.json").read_text(encoding="utf-8"))["alias"]
+
+
+def track_key(name, disc=None):
+    """`hippo_key`, plus les noms équivalents si la discipline est concernée (HIPPO_ALIAS_DISCS)."""
     k = hippo_key(name)
+    return _HIPPO_ALIAS.get(k, k) if disc in HIPPO_ALIAS_DISCS else k
+
+
+def hippo_variants(conn, name, disc=None):
+    """Toutes les graphies de `name` présentes dans nos tables (courses du jour et historique)."""
+    k = track_key(name, disc)
     if not k:
         return [name] if name else []
     out = {name}
     for t in ("hist_races", "races"):
-        out |= {r[0] for r in conn.execute(f"SELECT DISTINCT hippodrome FROM {t}") if r[0] and hippo_key(r[0]) == k}
+        out |= {r[0] for r in conn.execute(f"SELECT DISTINCT hippodrome FROM {t}") if r[0] and track_key(r[0], disc) == k}
     return sorted(out)
 
 

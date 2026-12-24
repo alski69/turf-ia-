@@ -1451,3 +1451,31 @@ def test_horspmu_page_without_any_icon_gives_unknown_shoes(tmp_path, monkeypatch
     c = horspmu.connect(tmp_path / "h.sqlite")
     assert horspmu.collect_day(c, rc, day, lambda p: pages.get(p, "")) == (1, True)
     assert horspmu.rides_for(tmp_path / "h.sqlite", "H1", "SONPARDO", "2026-12-22", "J. BENNASAR R.") == [(day, 1, None)]
+
+
+def test_hippo_alias_applies_to_plat_only(conn):
+    from turf import features
+    assert db.HIPPO_ALIAS_DISCS == ("PLAT",)
+    assert db.track_key("TOULOUSE", "PLAT") == db.track_key("LA CEPIERE", "PLAT")
+    assert db.track_key("CAGNES-SUR-MER", "PLAT") == db.track_key("CAGNES/MER", "PLAT")
+    for d in ("ATTELE", "MONTE", "OBSTACLE", None):                                       # ailleurs : calcul inchangé
+        assert db.track_key("TOULOUSE", d) == db.hippo_key("TOULOUSE") != db.track_key("LA CEPIERE", d)
+    assert db.track_key("DEAUVILLE-CLAIREFONTAINE", "PLAT") != db.track_key("DEAUVILLE", "PLAT")   # deux pistes différentes
+    alias = db._HIPPO_ALIAS
+    assert not set(alias.values()) & set(alias)                                           # jamais de chaîne d'alias
+    assert all(db.hippo_key(k) == k for k in alias) and all(db.hippo_key(v) == v for v in alias.values())
+    # la variable « affinité hippodrome » retrouve l'historique écrit autrement, en plat seulement ; jamais le jour même
+    for disc, found in (("PLAT", True), ("ATTELE", False)):
+        rid = f"r_{disc}"
+        conn.execute("INSERT INTO races(race_id,date,hippodrome,name,discipline,distance,status) VALUES(?,?,?,?,?,?,'SCHEDULED')", (rid, "2026-12-20", "LA CEPIERE", "X", disc, 2000))
+        for n in (1, 2, 3):
+            conn.execute("INSERT INTO runners(race_id,num,horse_key,name,status) VALUES(?,?,?,?,'PARTANT')", (rid, n, f"{disc}{n}", f"H{n}"))
+        for day in ("2026-10-01", "2026-12-20"):
+            db.store_hist(conn, {"hist_id": f"{disc}|{day}", "date": day, "hippodrome": "TOULOUSE", "name": f"P{day}", "discipline": disc, "distance": 2000, "field_size": 10},
+                          [{"horse_key": f"{disc}{n}", "place": n, "code": "OK"} for n in (1, 2)])
+        conn.commit()
+        race, rn = features.race_inputs(conn, rid)
+        raw, lines_ = features.build_raw(conn, race, rn)
+        assert (raw[1]["track_apt"] is not None) is found and raw[3]["track_apt"] is None
+        if disc == "PLAT":
+            assert {m["date"] for m in lines_["direct"]} <= {"2026-10-01"}

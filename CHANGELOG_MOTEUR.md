@@ -47,3 +47,18 @@ Les chevaux absents depuis plus de 90 jours restent dans le classement, sans mal
 Ajout de `shadow.py`, `shadow_report.py`, des workflows `shadow-stats` et `shadow-report`, et d'un appel isolé dans `export.export_day`
 (actif seulement si `TURF_SHADOW_DIR` est défini). Les probabilités, classements, poids et variables publiés ne changent pas
 (test : JSON et `predictions` identiques à l'octet près). Détails, définitions et critère de validation : `SHADOW_MODE.md`.
+
+## Noms d'hippodromes rapprochés — PLAT uniquement (2026-12-24), changement de production validé par l'utilisateur
+Défaut : l'historique écrit certaines pistes autrement que le PMU (« TOULOUSE »/« LA CEPIERE », « CAGNES SUR MER »/« CAGNES/MER »,
+« BORDEAUX-LE BOUSCAT »/« LE BOUSCAT »...). L'affinité hippodrome et, en plat, les lignes (limitées au même hippodrome) étaient donc vides ou partielles.
+Correction : `hippo_alias.json` (81 noms, établis par les faits : même cheval, même jour, dans les deux sources ; ≥ 20 cas, ≥ 90 % concordants),
+lue par `db.track_key(nom, discipline)`. Active seulement pour `HIPPO_ALIAS_DISCS = ("PLAT",)`.
+Rejeu du 2026-10-21 au 2026-12-23, mêmes courses, mêmes poids (ceux du 23/12, non réappris), dernières cotes enregistrées ; écart après − avant, IC 95 % bootstrap :
+- PLAT (1 050 courses, 832 modifiées) : log-loss gagnant −0,0115 [−0,0185 ; −0,0047] ; podium −0,0042 [−0,0073 ; −0,0010] ; n°1 gagnant 24,1 % → 25,6 % (+1,5 pt [+0,4 ; +2,9]) ; gagnant dans le top 3 +1,1 pt [−0,2 ; +2,3].
+  France seule (364) : log-loss gagnant −0,0085 [−0,0152 ; −0,0018] ; n°1 +0,6 pt [−0,8 ; +2,2]. Gain retrouvé sur les deux moitiés de la période.
+- ATTELE (549) : log-loss gagnant +0,0010 [−0,0009 ; +0,0028] ; podium +0,0014 [+0,0004 ; +0,0025] (légèrement moins bon) → non appliqué.
+- MONTE (26) et OBSTACLE (48) : trop peu de courses → non appliqué.
+Contrôle : aucune arrivée testée ne figurait dans l'historique 1 à 3 jours avant la course.
+Limites : poids et cotes finales ≠ version affichée à l'époque ; la part de chaque variable (lignes, affinité) n'a pas été isolée.
+Les blocs « opportunités », « méthode experte » et « déjà gagné ici » gardent leur propre rapprochement de noms (`hippo_key`), inchangé.
+Retour en arrière : `HIPPO_ALIAS_DISCS = ()` dans `db.py`.

@@ -49,3 +49,7 @@ Rapports distincts plat / attelé ; aucune extrapolation à l'obstacle ni au mon
 ## Attentes mesurées avant lancement (hors échantillon, sans valeur de validation)
 Plat : +0,006 [−0,003 ; +0,015] ; attelé : +0,0105 [+0,004 ; +0,017] avec podium −0,0047 [−0,0092 ; −0,0004] (probabilités publiées, courses cotées).
 Ces gains sont **bien plus faibles** que ceux d'un test sans cotes (+0,02 à +0,04), parce que le marché contient déjà une partie de l'information jockey/entraîneur.
+
+## Changement de production pendant la mesure (2026-12-24)
+Le calcul publié du PLAT change ce jour-là (noms d'hippodromes rapprochés, voir `CHANGELOG_MOTEUR.md`). La comparaison ombre / production reste appariée
+(les deux versions partent du même `heur`), mais les coefficients figés du PLAT ont été ajustés sur l'ancien calcul : à signaler dans le rapport, et à vérifier avant/après le 24/12. L'ATTELE n'est pas concerné.

@@ -90,7 +90,7 @@ def _tandem(conn, race, runners):
 
 def _draw_bias(conn, race):
     """Biais de corde appris sur NOTRE base (même hippodrome, distance ±150 m). {draw: avantage}."""
-    hv = db.hippo_variants(conn, race["hippodrome"]) or [race["hippodrome"]]
+    hv = db.hippo_variants(conn, race["hippodrome"], race["discipline"]) or [race["hippodrome"]]
     q = rows(conn, """SELECT draw, finish_pos, nb_runners FROM runners JOIN races USING(race_id)
         WHERE hippodrome IN (%s) AND discipline=? AND ABS(distance-?)<=150 AND date<? AND draw IS NOT NULL
         AND finish_pos IS NOT NULL AND nb_runners>=5""" % ",".join("?" * len(hv)),
@@ -155,7 +155,7 @@ def build_raw(conn, race: dict, runners: list[dict]):
             f["rest"] = None
         f["age_fit"] = -abs((r.get("age") or spec["peak_age"]) - spec["peak_age"]) if r.get("age") else None
         f["dist_apt"] = _apt(h, lambda x: x["distance"] and D and abs(x["distance"] - D) <= 0.15 * D)
-        f["track_apt"] = _apt(h, lambda x: db.hippo_key(x["hippodrome"]) == db.hippo_key(race.get("hippodrome")))
+        f["track_apt"] = _apt(h, lambda x: db.track_key(x["hippodrome"], disc) == db.track_key(race.get("hippodrome"), disc))
         gs = race.get("going_score")
         f["going_apt"] = _apt(h, lambda x: gs is not None and (_gs(x) is not None) and abs(_gs(x) - gs) <= 0.2)
         f["jockey_rate"] = jr.get(r.get("jockey"))

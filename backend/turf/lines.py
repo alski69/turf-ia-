@@ -51,7 +51,7 @@ def line_hippo(race):
 def _load_network(conn, keys, disc, before, hippo=None):
     since = (date.fromisoformat(before) - timedelta(days=LOOKBACK_DAYS)).isoformat()
     ph = ",".join("?" * len(keys))
-    hv = db.hippo_variants(conn, hippo) if hippo else []
+    hv = db.hippo_variants(conn, hippo, disc) if hippo else []
     ids = [r[0] for r in conn.execute(
         f"""SELECT DISTINCT r.hist_id FROM hist_results r JOIN hist_races h USING(hist_id)
             WHERE r.horse_key IN ({ph}) AND h.date<? AND h.date>=? AND h.discipline=? AND COALESCE(h.mixed,0)=0""" + (f" AND h.hippodrome IN ({','.join('?' * len(hv))})" if hippo else ""),

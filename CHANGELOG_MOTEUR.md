@@ -96,7 +96,8 @@ Retour en arrière : retirer les appels `foreign_odds()` de `cli.py`.
 - Après : les 3 favoris ET tous les partants ayant battu le 1er favori (direct ou indirect, mêmes chevaux que la case « À retenir ») affrontent chacun tous les partants ;
   ils sont toujours affichés avec leur rang ; le sens affiché est celui des lignes ; les duels entre deux têtes tiennent compte du bonus des deux chevaux.
 - Mesure (21/10 → 23/12, n°1 du tournoi gagnant, avant → après) : trot 1 495 courses, log-loss −0,001 (IC contenant 0) ; galop 1 231 courses, 22,3 % → 21,4 %
-  (−0,8 pt [−1,6 ; −0,1]). Aucun gain de réussite démontré : c'est une correction d'affichage et de définition, pas une amélioration du pronostic.
+  (−0,8 pt [−1,6 ; −0,1]). Rang moyen des chevaux ayant battu le favori en trot : 5,8 → 6,1 (jouer tous les duels ne les fait pas monter en moyenne).
+  Aucun gain de réussite démontré : c'est une correction d'affichage et de définition, pas une amélioration du pronostic.
 - Vérifié : 136 courses des 23-24/12, 0 différence en dehors de la méthode experte.
 - Piste mesurée, NON déployée : utiliser dans les duels nos probabilités publiées (avec les cotes) au lieu du modèle seul. Log-loss du tournoi −0,08 en trot
   (deux moitiés de période), −0,11 [−0,12 ; −0,09] en galop ; le tournoi reste alors moins bon que notre pronostic.

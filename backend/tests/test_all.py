@@ -1479,3 +1479,39 @@ def test_hippo_alias_applies_to_plat_only(conn):
         assert (raw[1]["track_apt"] is not None) is found and raw[3]["track_apt"] is None
         if disc == "PLAT":
             assert {m["date"] for m in lines_["direct"]} <= {"2026-10-01"}
+
+
+@pytest.mark.parametrize("cmd", ["morning", "odds"])
+def test_late_arrivals_of_previous_day_are_fetched(conn, monkeypatch, tmp_path, cmd):
+    """Réunions américaines finies après minuit (Paris) : l'arrivée de la VEILLE est encore demandée, sans toucher au pronostic gardé."""
+    import datetime as dt
+    from zoneinfo import ZoneInfo
+    from turf import cli, config
+    from turf.collect import sources, zeturf
+    today = dt.datetime.now(ZoneInfo("Europe/Paris")).date()
+    yest = (today - dt.timedelta(days=1)).isoformat()
+    rid = yest.replace("-", "") + "_R11_C12"
+    conn.execute("INSERT INTO races(race_id,date,reunion,course,hippodrome,name,discipline,distance,status,source,start_ts) "
+                 "VALUES(?,?,11,12,'VALPARAISO','PREMIO','PLAT',1100,'SCHEDULED','ZETURF',?)", (rid, yest, int((dt.datetime.now().timestamp() - 7200) * 1000)))
+    for n in (1, 2, 3):
+        conn.execute("INSERT INTO runners(race_id,num,horse_key,name,status) VALUES(?,?,?,?,'PARTANT')", (rid, n, f"H{n}", f"H{n}"))
+        conn.execute("INSERT INTO predictions(race_id,num,p_win,rank) VALUES(?,?,?,?)", (rid, n, 0.5 / n, n))
+    conn.commit()
+    before = [tuple(r) for r in conn.execute("SELECT * FROM predictions")]
+    asked = []
+    def fake_day(c, date, history=True, store=True, wanted=None):
+        asked.append((date, wanted))
+        for n, pos in ((3, 1), (1, 2), (2, 3)):
+            c.execute("UPDATE runners SET finish_pos=? WHERE race_id=? AND num=?", (pos, rid, n))
+        c.commit(); return {}
+    monkeypatch.setattr(zeturf, "collect_day", fake_day)
+    monkeypatch.setattr(sources, "collect_all", lambda c, d, history=True: {})
+    for f in ("collect_results", "collect_day", "refresh_shoes", "refresh_arrivals"):
+        monkeypatch.setattr(pmu, f, lambda *a, **k: {})
+    monkeypatch.setattr(config, "DB_PATH", tmp_path / "t.sqlite")
+    monkeypatch.setattr(config, "EXPORT_DIR", tmp_path / "out")
+    cli.main([cmd])
+    assert asked == [(yest, {rid})]
+    race = json.loads((tmp_path / "out" / "races" / f"{rid}.json").read_text())
+    assert {r["num"]: r["finish_pos"] for r in race["runners"]} == {1: 2, 2: 3, 3: 1}
+    assert [tuple(r) for r in conn.execute("SELECT * FROM predictions")] == before

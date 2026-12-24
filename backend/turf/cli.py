@@ -252,7 +252,9 @@ def main(argv=None):
             print({"odds_refresh": "indisponible", "error": str(e)})
         try:
             from .collect import zeturf
-            for d in {day, dt.datetime.now(ZoneInfo("Europe/Paris")).date().isoformat()}:
+            paris = dt.datetime.now(ZoneInfo("Europe/Paris")).date()
+            # + la veille : les réunions américaines finissent après minuit (Paris), leur arrivée n'était plus jamais demandée
+            for d in sorted({day, paris.isoformat(), (paris - dt.timedelta(days=1)).isoformat()}):
                 print(zeturf.refresh_arrivals(conn, d))       # idem pour les réunions hors PMU
         except Exception as e:
             print({"zeturf_arrivals": "indisponible", "error": str(e)})
@@ -260,6 +262,11 @@ def main(argv=None):
     elif a.cmd == "morning":                     # matin : derniers règlements + rafraîchit le jour (non-partants, cotes)
         yest = (dt.date.fromisoformat(day) - dt.timedelta(days=1)).isoformat()
         print(pmu().collect_results(conn, yest)); print(collect_all(day))
+        try:
+            from .collect import zeturf
+            print(zeturf.refresh_arrivals(conn, yest))        # arrivées hors PMU tombées après minuit
+        except Exception as e:
+            print({"zeturf_arrivals": "indisponible", "error": str(e)})
         try:
             print(pmu().refresh_shoes(conn, day))
         except Exception as e:

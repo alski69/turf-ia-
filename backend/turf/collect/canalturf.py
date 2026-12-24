@@ -58,14 +58,15 @@ def match(odds, names):
 
 
 def refresh(conn, now=None, session=None, pause=PAUSE):
-    """Relève les cotes des courses hors PMU du jour qui partent bientôt."""
+    """Relève les cotes des courses hors PMU (et des courses PMU sans aucune cote PMU) du jour qui partent bientôt."""
     now = now or dt.datetime.now(dt.timezone.utc)
     ensure(conn)
     paris = now.astimezone(PARIS)
     t0 = int(now.timestamp() * 1000)
     t1 = t0 + (AHEAD_EVENING_H if paris.hour >= 20 else AHEAD_H) * 3600 * 1000
     day = paris.date().isoformat()
-    todo = db.rows(conn, "SELECT race_id, reunion, course FROM races WHERE date=? AND source='ZETURF' AND start_ts>? AND start_ts<=? ORDER BY start_ts",
+    todo = db.rows(conn, """SELECT race_id, reunion, course FROM races r WHERE date=? AND start_ts>? AND start_ts<=?
+                   AND (source='ZETURF' OR NOT EXISTS(SELECT 1 FROM runners x WHERE x.race_id=r.race_id AND x.odds>1)) ORDER BY start_ts""",
                    (day, t0, t1))
     if not todo:
         return {"ze_odds": 0, "wanted": 0}

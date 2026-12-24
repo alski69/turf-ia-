@@ -80,7 +80,7 @@ function withZ(r) {
 }
 const coteZ = x => x.zodds ? `<span class="cote" title="cote ZEturf">cote ${cote(x.zodds)}</span>` : '<span class="mut">cote N/C</span>';
 function zOddsBlock(r) {
-  if (!r || r.source !== "ZETURF") return "";
+  if (!r || (r.source !== "ZETURF" && !r.ze_odds)) return "";
   const done = (r.runners || []).some(x => x.finish_pos), started = done || (r.start_ts && Date.now() >= r.start_ts);
   const l = (r.runners || []).filter(x => x.zodds).sort((a, b) => a.zodds - b.zodds);
   if (!l.length) return started ? "" : '<div class="mut">Cotes ZEturf : pas encore disponibles pour cette course.</div>';

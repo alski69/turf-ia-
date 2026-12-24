@@ -195,7 +195,7 @@ def export_day(conn, date_iso, out=None, predict=True, main=True):
         except Exception as e:
             cmb = {"status": "error", "error": str(e)}
         ze = None
-        if race.get("source") == "ZETURF":                        # cotes hors PMU : affichage seul, lues APRÈS tous les calculs, dans une table à part
+        if race.get("source") == "ZETURF" or not priced:          # hors PMU, ou PMU sans aucune cote : affichage seul, lues APRÈS tous les calculs, dans une table à part
             try:
                 from .collect import canalturf
                 ze = canalturf.latest(conn, rid)

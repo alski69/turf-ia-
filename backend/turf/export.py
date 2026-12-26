@@ -93,6 +93,19 @@ def _shoe_change(conn, race, x):
     return shoes.change(last.get("shoes"), last.get("shoes_raw") is not None, x.get("shoes"))
 
 
+def pick_history(conn, rid, res, info, record):
+    """Historique de « Notre pronostic » : les 3 premiers à chaque calcul fait AVANT le départ, avec son heure.
+    Écrit dans sa propre table, lue par personne d'autre que l'affichage ; ne change aucun calcul."""
+    conn.execute("CREATE TABLE IF NOT EXISTS pick_history (race_id TEXT, at TEXT, picks_json TEXT, PRIMARY KEY (race_id, at))")
+    if record:
+        picks = [{"num": t["num"], "name": t["name"], "odds": info.get(t["num"], {}).get("odds")} for t in res["runners"][:3]]
+        conn.execute("INSERT OR REPLACE INTO pick_history VALUES (?,?,?)",
+                     (rid, dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"), json.dumps(picks, ensure_ascii=False)))
+        conn.commit()
+    return [{"at": r["at"], "picks": json.loads(r["picks_json"])}
+            for r in db.rows(conn, "SELECT at, picks_json FROM pick_history WHERE race_id=? ORDER BY at", (rid,))]
+
+
 def export_day(conn, date_iso, out=None, predict=True, main=True):
     out = pathlib.Path(out or config.EXPORT_DIR)
     ids = db.rows(conn, "SELECT race_id FROM races WHERE date=? ORDER BY reunion, course", (date_iso,))
@@ -201,6 +214,11 @@ def export_day(conn, date_iso, out=None, predict=True, main=True):
                 ze = canalturf.latest(conn, rid)
             except Exception:
                 ze = None
+        try:                                                      # historique du pronostic : jamais bloquant
+            history = pick_history(conn, rid, res, info, store and bool(start_ts))
+        except Exception as e:
+            print({"pick_history": "indisponible", "error": str(e)})
+            history = []
         meta = {k: race[k] for k in ("race_id", "date", "reunion", "course", "hippodrome", "name", "discipline", "distance",
                                     "track_type", "going", "corde", "start_mode", "prize", "start_ts", "status", "source")}
         meta["weather"] = json.loads(race["weather_json"]) if race.get("weather_json") else None
@@ -210,7 +228,7 @@ def export_day(conn, date_iso, out=None, predict=True, main=True):
         meta["odds_count"] = len(priced)
         meta["odds_at"] = race.get("odds_at")                    # heure (UTC) du dernier relevé des cotes : « cotes de 11:44 »
         _write(out / "races" / f"{rid}.json", {**meta, "runners": res["runners"], "lines_by_horse": lines_by_horse,
-                                                "fav_lines": fav_lines, "opportunities": opp, "expert": exp, "expert_choice": choice, "ze_odds": ze, "outsiders": outs, "watch": wat, "combos": cmb,
+                                                "fav_lines": fav_lines, "opportunities": opp, "expert": exp, "expert_choice": choice, "ze_odds": ze, "pick_history": history, "outsiders": outs, "watch": wat, "combos": cmb,
                                                 "lines": [],           # compat. anciennes versions de l'app (ne plus l'utiliser)
                                                 "model": res["model"]})
         top = res["runners"][:3]

@@ -747,6 +747,11 @@ function vsDetail(v, fl) {
 // raisons du pronostic, visibles sans ouvrir la fiche : points forts (vert) et points faibles (rouge)
 const why = x => (x.pros || []).length || (x.cons || []).length
   ? `<div class="why">${(x.pros || []).length ? `<span class="ok">+ ${(x.pros || []).map(esc).join(" · ")}</span>` : ""}${(x.cons || []).length ? ` <span class="neg">− ${(x.cons || []).map(esc).join(" · ")}</span>` : ""}</div>` : "";
+// historique de « Notre pronostic » : une ligne par calcul fait avant le départ (le plus récent en haut)
+const historyBlock = r => !(r.pick_history || []).length ? ""
+  : `<details class="vsbox"><summary>🕘 Historique de notre pronostic <span class="mut">(${r.pick_history.length})</span></summary>${[...r.pick_history].reverse().map(h =>
+      `<div class="pk"><span class="mut">${new Date(h.at).toLocaleTimeString("fr-FR", {hour: "2-digit", minute: "2-digit", timeZone: "Europe/Paris"})}</span> ${h.picks.map(p => `<span class="num">${p.num}</span> ${esc(p.name || "")}`).join(" · ")}</div>`).join("")}
+    <div class="mut">Heure du calcul (Paris) ; il apparaît sur le site quelques minutes après. Aucun calcul fait après le départ n'est ajouté.</div></details>`;
 const SORTS = {num: "N°", rank: "Pronostic", odds: "Cote"};
 async function reunionDetail(app, k) {
   const list = state.index.races.filter(r => String(r.reunion) === String(k));
@@ -784,7 +789,7 @@ async function reunionDetail(app, k) {
         ${r.source === "ZETURF" ? '<div class="vsbox warn">Course hors PMU (programme ZEturf) : <b>pronostic indicatif</b> (musique, poids, corde, âge, et lignes quand les chevaux se sont déjà croisés dans nos arrivées recueillies). Historique encore court : « Aucune ligne » signifie ici qu\'on ne les a pas vus ensemble.</div>' : ""}
         ${zOddsBlock(r)}
         ${arrBlock}
-        <div class="vsbox"><b>Notre pronostic${r.source === "ZETURF" ? " (indicatif)" : ""}</b>${pick}</div>${myFavBlock(r)}${refLine}${tops}${expertBlock(r, false)}${trackBlock(r)}${oppBlock(r, false)}${watchBlock(r)}${outsiderBlock(r)}${comboBlock(r)}
+        <div class="vsbox"><b>Notre pronostic${r.source === "ZETURF" ? " (indicatif)" : ""}</b>${pick}</div>${historyBlock(r)}${myFavBlock(r)}${refLine}${tops}${expertBlock(r, false)}${trackBlock(r)}${oppBlock(r, false)}${watchBlock(r)}${outsiderBlock(r)}${comboBlock(r)}
         <details class="vsbox parts" data-parts="${esc(r.race_id)}"${openParts.has(String(r.race_id)) ? " open" : ""}><summary>📋 Les partants <span class="mut">(${all.length}) · nos 5 premiers :</span>${sumNums(all.filter(x => x.rank).sort((a, b) => a.rank - b.rank).slice(0, 5), "pas encore de pronostic")}</summary>
         <table class="partants"><tr><th>N°</th><th>Cheval · jockey · musique</th><th>Cote</th><th>Conf.</th></tr>
         ${rs.map(x => `<tr class="rrow" data-id="${esc(r.race_id)}" data-num="${x.num}"><td><span class="num">${x.num}</span></td>

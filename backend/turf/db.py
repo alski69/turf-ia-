@@ -198,6 +198,24 @@ def hippo_variants(conn, name, disc=None):
     return sorted(out)
 
 
+# Plat sur le sable (PSF) : hippodromes réunis dans la même référence pour les lignes et l'affinité hippodrome (demande du 26/12/2026).
+# () = retour à « même hippodrome seulement ».
+PSF_GROUPS = (("CHANTILLY", "DEAUVILLE"),)
+
+
+def psf_group(race):
+    """Les hippodromes réunis avec celui d'une course de plat courue en PSF, sinon None."""
+    if race.get("discipline") != "PLAT" or not str(race.get("going") or "").upper().startswith("PSF"):
+        return None
+    k = track_key(race.get("hippodrome"), "PLAT")
+    return next((g for g in PSF_GROUPS if k in g), None)
+
+
+def not_psf(going):
+    """Vrai si la course d'historique n'est pas connue comme courue en PSF (surface inconnue comprise)."""
+    return not str(going or "").upper().startswith("PSF")
+
+
 RK_MIN, RK_MAX = 50.0, 130.0      # réduction kilométrique plausible (s/km) ; au-delà : codes sentinelles (568,8 ; 148,8…) ou erreurs de lecture
 
 

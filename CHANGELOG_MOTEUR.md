@@ -101,3 +101,9 @@ Retour en arrière : retirer les appels `foreign_odds()` de `cli.py`.
 - Vérifié : 136 courses des 23-24/12, 0 différence en dehors de la méthode experte.
 - Piste mesurée, NON déployée : utiliser dans les duels nos probabilités publiées (avec les cotes) au lieu du modèle seul. Log-loss du tournoi −0,08 en trot
   (deux moitiés de période), −0,11 [−0,12 ; −0,09] en galop ; le tournoi reste alors moins bon que notre pronostic.
+
+## 26/12/2026 — Plat en PSF : Chantilly et Deauville réunis (demande de l'utilisateur, les pronostics de ces courses peuvent changer)
+- Concerne uniquement les courses de plat dont le terrain commence par « PSF » à Chantilly ou Deauville : lignes directes et indirectes et affinité hippodrome
+  ne prennent que les courses connues en PSF sur ces deux pistes. Le gazon et les courses dont la surface n'est pas connue (historique ancien) sont écartés.
+- Comparaison sur 266 courses passées (21/10 au 23/12, cotes finales, échantillon petit) avant → après : n°1 gagnant 67 → 67 ; gagnant dans le top 3 142 → 145 ; log-loss 2,1605 → 2,1552.
+- Gazon, autres hippodromes, autres disciplines : inchangés. Retour en arrière : `PSF_GROUPS = ()` dans `db.py`.

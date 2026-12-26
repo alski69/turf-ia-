@@ -44,17 +44,22 @@ def _days(a: str, b: str) -> int:
 
 
 def line_hippo(race):
-    """Plat : les lignes (directes ET indirectes) ne se font que sur les courses courues au MÊME hippodrome qu'aujourd'hui."""
-    return race.get("hippodrome") if race.get("discipline") == "PLAT" else None
+    """Plat : les lignes (directes ET indirectes) ne se font que sur les courses courues au MÊME hippodrome qu'aujourd'hui.
+    En PSF, les hippodromes réunis (db.PSF_GROUPS) comptent comme un seul : un tuple de noms est alors renvoyé."""
+    if race.get("discipline") != "PLAT":
+        return None
+    return db.psf_group(race) or race.get("hippodrome")
 
 
 def _load_network(conn, keys, disc, before, hippo=None):
     since = (date.fromisoformat(before) - timedelta(days=LOOKBACK_DAYS)).isoformat()
     ph = ",".join("?" * len(keys))
-    hv = db.hippo_variants(conn, hippo, disc) if hippo else []
+    group = isinstance(hippo, tuple)
+    hv = sorted({v for h in (hippo if group else (hippo,)) for v in db.hippo_variants(conn, h, disc)}) if hippo else []
+    sand = " AND UPPER(h.going) LIKE 'PSF%'" if group else ""
     ids = [r[0] for r in conn.execute(
         f"""SELECT DISTINCT r.hist_id FROM hist_results r JOIN hist_races h USING(hist_id)
-            WHERE r.horse_key IN ({ph}) AND h.date<? AND h.date>=? AND h.discipline=? AND COALESCE(h.mixed,0)=0""" + (f" AND h.hippodrome IN ({','.join('?' * len(hv))})" if hippo else ""),
+            WHERE r.horse_key IN ({ph}) AND h.date<? AND h.date>=? AND h.discipline=? AND COALESCE(h.mixed,0)=0""" + (f" AND h.hippodrome IN ({','.join('?' * len(hv))})" if hippo else "") + sand,
         [*keys, before, since, disc] + (hv if hippo else []))]
     races, results = {}, defaultdict(list)
     for i in range(0, len(ids), 400):

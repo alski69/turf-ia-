@@ -106,9 +106,11 @@ def pick_history(conn, rid, res, info, record):
             for r in db.rows(conn, "SELECT at, picks_json FROM pick_history WHERE race_id=? ORDER BY at", (rid,))]
 
 
-def export_day(conn, date_iso, out=None, predict=True, main=True):
+def export_day(conn, date_iso, out=None, predict=True, main=True, only=None, record=True):
     out = pathlib.Path(out or config.EXPORT_DIR)
     ids = db.rows(conn, "SELECT race_id FROM races WHERE date=? ORDER BY reunion, course", (date_iso,))
+    if only is not None:
+        ids = [r for r in ids if r["race_id"] in only]
     summary = []
     try:
         calib = outsider.calibration(conn, real_race_ids(conn))
@@ -126,6 +128,8 @@ def export_day(conn, date_iso, out=None, predict=True, main=True):
             store = status != "SETTLED" and _now_ms() < start_ts
         else:
             store = predict and status != "SETTLED"
+        if not record:                                            # variante de lecture (application bis) : n'enregistre jamais rien
+            store = False
         res = engine.analyse_race(conn, rid, store=store)
         if res is None:
             continue
@@ -215,7 +219,7 @@ def export_day(conn, date_iso, out=None, predict=True, main=True):
             except Exception:
                 ze = None
         try:                                                      # historique du pronostic : jamais bloquant
-            history = pick_history(conn, rid, res, info, store and bool(start_ts))
+            history = pick_history(conn, rid, res, info, store and bool(start_ts)) if record else []
         except Exception as e:
             print({"pick_history": "indisponible", "error": str(e)})
             history = []
@@ -228,7 +232,7 @@ def export_day(conn, date_iso, out=None, predict=True, main=True):
         meta["odds_count"] = len(priced)
         meta["odds_at"] = race.get("odds_at")                    # heure (UTC) du dernier relevé des cotes : « cotes de 11:44 »
         _write(out / "races" / f"{rid}.json", {**meta, "runners": res["runners"], "lines_by_horse": lines_by_horse,
-                                                "fav_lines": fav_lines, "opportunities": opp, "expert": exp, "expert_choice": choice, "ze_odds": ze, "pick_history": history, "outsiders": outs, "watch": wat, "combos": cmb,
+                                                "fav_lines": fav_lines, "opportunities": opp, "expert": exp, "expert_choice": choice, "ze_odds": ze, "pick_history": history, "alt_bis": bool(record and db.psf_group(race)), "outsiders": outs, "watch": wat, "combos": cmb,
                                                 "lines": [],           # compat. anciennes versions de l'app (ne plus l'utiliser)
                                                 "model": res["model"]})
         top = res["runners"][:3]
@@ -237,6 +241,8 @@ def export_day(conn, date_iso, out=None, predict=True, main=True):
                          "odds": info.get(t["num"], {}).get("odds")} for t in top],
                         "vuln": (opp or {}).get("vulnerability", {}).get("index") if isinstance(opp, dict) else None,
                         "winner": next((d["num"] for d in res["runners"] if d["finish_pos"] == 1), None)})
+    if not record:
+        return len(summary)
     if summary:
         idx = {"date": date_iso, "generated": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"), "races": summary}
         _write(out / f"index-{date_iso}.json", idx)               # un index par jour : les anciens écrans ne perdent plus leurs courses
@@ -256,7 +262,27 @@ def publish_day(conn, date_iso, out=None, predict=True):
         export_day(conn, prev, out=out, predict=False, main=(n == 0))     # jour cible vide (panne de collecte) : la veille reste la page d'accueil
     except Exception as e:                                        # la veille est un bonus : jamais bloquant
         print({"prev_day_export": "échec", "error": str(e)})
+    for d in (date_iso, prev):
+        try:
+            export_bis(conn, d, out=out)
+        except Exception as e:                                    # la bis retombe alors sur les données principales
+            print({"bis_export": "échec", "error": str(e)})
     return n
+
+
+def export_bis(conn, date_iso, out=None):
+    """Application bis : pour les courses touchées par le regroupement PSF, publie À PART (bis/races/) l'ancien calcul,
+    « même hippodrome seulement ». Lecture seule : rien n'est enregistré, l'application principale n'est pas modifiée."""
+    ids = {r["race_id"] for r in db.rows(conn, "SELECT * FROM races WHERE date=?", (date_iso,)) if db.psf_group(r)}
+    if not ids:
+        return 0
+    groups = db.PSF_GROUPS
+    db.PSF_GROUPS = ()
+    try:
+        return export_day(conn, date_iso, out=pathlib.Path(out or config.EXPORT_DIR) / "bis", predict=False, main=False,
+                          only=ids, record=False)
+    finally:
+        db.PSF_GROUPS = groups
 
 
 def _now_ms():

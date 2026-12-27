@@ -108,3 +108,8 @@ Retour en arrière : retirer les appels `foreign_odds()` de `cli.py`.
 - Comparaison sur 266 courses passées (21/10 au 23/12, cotes finales, échantillon petit) avant → après : n°1 gagnant 67 → 67 ; gagnant dans le top 3 142 → 145 ; log-loss 2,1605 → 2,1552.
 - Gazon, autres hippodromes, autres disciplines : inchangés. Retour en arrière : `PSF_GROUPS = ()` dans `db.py`.
 - L'application « bis » garde l'ancien calcul (même hippodrome) pour ces courses : publié dans `data/bis/races/`, sans rien enregistrer. Sa Mémoire et son Bilan restent ceux de l'application principale.
+
+## 27/12/2026 — Méthode experte, liste du bas : tournoi entre ceux qui font mieux que le favori (affichage, pronostics inchangés)
+- La liste réunit ceux qui ont battu le 1er favori (direct ou indirect) et ceux jugés meilleurs que lui face aux adversaires communs ; ils sont classés par un tournoi ENTRE EUX.
+- Podium, synthèse et classement complet de la méthode : inchangés. Favoris saisis à la main (courses étrangères) : ancien affichage.
+- Réussite de cette nouvelle liste : pas encore mesurée.

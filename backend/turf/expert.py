@@ -182,7 +182,27 @@ def _line_summary(a, rec):
             "beat": sum(1 for x in both if x["ahead"] is True), "lost": sum(1 for x in both if x["ahead"] is False)}
 
 
-def analyse(conn, race, rrows, out_runners, line_data):
+def group_tournament(conn, race, by, model, line_data, nums):
+    """Tournoi limité aux chevaux de `nums`, entre eux (mêmes règles de duel que le tournoi complet).
+    -> {num: {"group_rank", "group_won", "group_duels"}}."""
+    hist = _history(conn, [by[n]["horse_key"] for n in nums], race["date"])
+    bonus = {n: human(conn, race, by[n])["score"] + COH_BONUS[references(hist.get(by[n]["horse_key"], []), race)["coherence"]] for n in nums}
+    duels, won = [], {n: 0 for n in nums}
+    for i, a in enumerate(nums):
+        for b in nums[i + 1:]:
+            pm = model[a] / (model[a] + model[b])
+            pl, _ = duel_lines(a, b, line_data, race["date"])
+            p = pm if pl is None else W_LINES * pl + (1 - W_LINES) * pm
+            p = _sig(_logit(p) + 2 * (bonus[a] - bonus[b]))
+            duels.append((a, b, p))
+            if p != 0.5:
+                won[a if p > 0.5 else b] += 1
+    bt = bradley_terry(nums, duels, model)
+    return {n: {"group_rank": i + 1, "group_won": won[n], "group_duels": len(nums) - 1}
+            for i, n in enumerate(sorted(nums, key=lambda n: -bt[n]))}
+
+
+def analyse(conn, race, rrows, out_runners, line_data, better=()):
     by = {r["num"]: r for r in rrows}
     if len(by) < 2:
         return None
@@ -232,6 +252,12 @@ def analyse(conn, race, rrows, out_runners, line_data):
     # tous ceux qui ont battu le 1er favori, dans l'ordre du tournoi : toujours affichés, quel que soit leur rang
     challengers = [{"num": n, "name": by[n]["name"], "odds": odds.get(n), "line": won[n], "fav": n in favs, "rank": pos[n], "p": round(bt[n], 4), **score(n),
                     **{k: v for k, v in _line_summary(n, detail[str(n)]).items() if k in ("beat", "lost")}} for n in order if n in won]
+    # liste du bas : on ajoute ceux qui font mieux que le 1er favori face aux adversaires communs, puis tournoi ENTRE EUX
+    # (n'entre pas dans le tournoi complet : podium, synthèse et classement ne changent pas)
+    extra = [n for n in better if n in by and n not in won and n != favs[0]]
+    challengers += [{"num": n, "name": by[n]["name"], "odds": odds.get(n), "line": "communs", "fav": n in favs, "rank": pos[n], "p": round(bt[n], 4)} for n in extra]
+    group = group_tournament(conn, race, by, model, line_data, [c["num"] for c in challengers])
+    challengers = sorted(({**c, **group[c["num"]]} for c in challengers), key=lambda c: c["group_rank"])
     top = order[:3]
     ranking = [{"num": n, "name": by[n]["name"], "p": round(bt[n], 4), "fav": n in favs, "excluded": False} for n in order]
     # case de synthèse : un résumé par favori + le podium du tournoi

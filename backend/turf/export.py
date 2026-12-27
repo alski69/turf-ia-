@@ -191,7 +191,9 @@ def export_day(conn, date_iso, out=None, predict=True, main=True, only=None, rec
         except Exception as e:                                    # jamais bloquant pour la publication
             opp = {"error": str(e)}
         try:                                                      # méthode experte : bloc séparé, lecture seule
-            exp = expert.analyse(conn, race, rrows, res["runners"], line_data)
+            ref = (opp.get("ref") or {}).get("num")          # « meilleurs face aux adversaires communs » : seulement si même référence (le favori)
+            better = [c["num"] for c in (opp.get("cross") or {}).values() if c.get("verdict") == "SUPERIEUR"] if fav and ref == fav["num"] else []
+            exp = expert.analyse(conn, race, rrows, res["runners"], line_data, better)
         except Exception as e:
             exp = {"error": str(e)}
         choice = None

@@ -291,10 +291,11 @@ function expertChallengers(e) {
   const c = e.challengers, f = e.favorites[0];
   if (!c || !f) return "";
   const who = e.source === "model" ? "notre n°1" : e.source === "mine" ? "ton 1er favori" : "le favori";
-  return `<div class="synth"><b>Ont battu ${who}</b> <span class="mut">(<span class="num">${f.num}</span> ${esc(f.name)})</span>
-    ${c.length ? c.map(x => `<div class="pk"><b>${ordn(x.rank)}</b> <span class="num">${x.num}</span> <b>${esc(x.name)}</b>${x.odds ? ` <span class="cote">${cote(x.odds)}</span>` : ""}
-      <span class="mut">${x.line === "directe" ? "✔ en direct" : "↪ indirectement"}${x.fav ? " · aussi favori" : ""} · ${x.duels_won}/${x.duels} duels</span></div>`).join("")
-      + '<div class="mut">Classés selon leur place dans le tournoi, où chacun affronte tous les partants.</div>' : '<div class="mut">Aucun partant.</div>'}</div>`;
+  const grp = c.some(x => x.group_rank);                      // favoris saisis à la main : ancien affichage
+  return `<div class="synth"><b>${grp ? "Tournoi entre ceux qui font mieux que" : "Ont battu"} ${who}</b> <span class="mut">(<span class="num">${f.num}</span> ${esc(f.name)})</span>
+    ${c.length ? c.map(x => `<div class="pk"><b>${ordn(x.group_rank || x.rank)}</b> <span class="num">${x.num}</span> <b>${esc(x.name)}</b>${x.odds ? ` <span class="cote">${cote(x.odds)}</span>` : ""}
+      <span class="mut">${x.line === "directe" ? "✔ l'a battu en direct" : x.line === "communs" ? "≈ meilleur face aux adversaires communs" : "↪ l'a battu indirectement"}${x.fav ? " · aussi favori" : ""} · ${grp ? x.group_won : x.duels_won}/${grp ? x.group_duels : x.duels} duels</span></div>`).join("")
+      + (grp ? '<div class="mut">Classés par un tournoi entre eux seulement.</div>' : '<div class="mut">Classés selon leur place dans le tournoi, où chacun affronte tous les partants.</div>') : '<div class="mut">Aucun partant.</div>'}</div>`;
 }
 function expertBlock(r, full) {
   const e = r.expert;

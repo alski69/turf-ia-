@@ -281,7 +281,10 @@ function expertSynth(e) {
       <td>${yes(f.distance)}</td><td>${yes(f.surface)}</td><td><span class="${h[0]}" title="${h[2]}">${h[1]}</span></td><td>${hum(f.human)}</td>
       <td><span class="ok">${f.beat}</span>/<span class="ko">${f.lost}</span></td><td><b>${ordn(f.tournament_rank)}</b></td></tr>`;
   }).join("");
-  const pod = sy.podium.map((x, i) => `<span class="pod p${i + 1}">${["🥇", "🥈", "🥉"][i]} <span class="num">${x.num}</span> ${esc(x.name)} <span class="mut">${pct(x.p)}</span></span>`).join("");
+  // 5 chevaux affichés : le podium, puis les 2 mieux classés suivants du tournoi
+  const inPod = new Set(sy.podium.map(x => x.num));
+  const five = sy.podium.concat((e.ranking || []).filter(x => !x.excluded && !inPod.has(x.num))).slice(0, 5);
+  const pod = five.map((x, i) => `<span class="pod p${i + 1}">${["🥇", "🥈", "🥉", "4ᵉ", "5ᵉ"][i]} <span class="num">${x.num}</span> ${esc(x.name)} <span class="mut">${pct(x.p)}</span></span>`).join("");
   return `<div class="synth"><b>Synthèse</b>
     <table class="synth-t"><tr><th>Favori</th><th title="distance ±300 m">Dist.</th><th title="même surface">Surf.</th><th title="hippodrome">Hipp.</th><th title="jockey / entraîneur">Hum.</th><th title="lignes gagnées / perdues">Lignes</th><th>Tournoi</th></tr>${rows}</table>
     <div class="podium">${pod}</div>${e.source === "market" ? '<div class="mut">Podium : parmi les favoris et ceux qui ressortent contre eux (lignes directes, indirectes, adversaires communs).</div>' : ""}</div>`;

@@ -113,3 +113,9 @@ Retour en arrière : retirer les appels `foreign_odds()` de `cli.py`.
 - La liste réunit ceux qui ont battu le 1er favori (direct ou indirect) et ceux jugés meilleurs que lui face aux adversaires communs ; ils sont classés par un tournoi ENTRE EUX.
 - Podium, synthèse et classement complet de la méthode : inchangés. Favoris saisis à la main (courses étrangères) : ancien affichage.
 - Réussite de cette nouvelle liste : pas encore mesurée.
+
+## 27/12/2026 — Méthode experte : résultat croisé sur les trois favoris (demande de l'utilisateur ; pronostic principal inchangé)
+- Disputent le tournoi contre tous les partants : les 3 favoris, ceux qui ont battu l'un d'eux (direct ou indirect) et ceux jugés meilleurs face aux adversaires communs. Le podium sort de ce groupe.
+- Liste du bas : inchangée.
+- Mesure (69 courses de trot, 24 au 27/12, cotes finales, calcul après coup) : gagnant dans les 3 = 43 (avant : 45 ; les 3 favoris : 48). Aucun gain démontré ; échantillon petit.
+- Retour en arrière : annuler ce commit.

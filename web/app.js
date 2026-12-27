@@ -284,7 +284,7 @@ function expertSynth(e) {
   const pod = sy.podium.map((x, i) => `<span class="pod p${i + 1}">${["🥇", "🥈", "🥉"][i]} <span class="num">${x.num}</span> ${esc(x.name)} <span class="mut">${pct(x.p)}</span></span>`).join("");
   return `<div class="synth"><b>Synthèse</b>
     <table class="synth-t"><tr><th>Favori</th><th title="distance ±300 m">Dist.</th><th title="même surface">Surf.</th><th title="hippodrome">Hipp.</th><th title="jockey / entraîneur">Hum.</th><th title="lignes gagnées / perdues">Lignes</th><th>Tournoi</th></tr>${rows}</table>
-    <div class="podium">${pod}</div></div>`;
+    <div class="podium">${pod}</div>${e.source === "market" ? '<div class="mut">Podium : parmi les favoris et ceux qui ressortent contre eux (lignes directes, indirectes, adversaires communs).</div>' : ""}</div>`;
 }
 // tous les chevaux qui ont battu le favori, avec leur rang dans le tournoi : toujours visibles
 function expertChallengers(e) {

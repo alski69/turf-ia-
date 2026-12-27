@@ -202,7 +202,7 @@ def group_tournament(conn, race, by, model, line_data, nums):
             for i, n in enumerate(sorted(nums, key=lambda n: -bt[n]))}
 
 
-def analyse(conn, race, rrows, out_runners, line_data, better=()):
+def analyse(conn, race, rrows, out_runners, line_data, better=(), crossed=None):
     by = {r["num"]: r for r in rrows}
     if len(by) < 2:
         return None
@@ -217,6 +217,11 @@ def analyse(conn, race, rrows, out_runners, line_data, better=()):
         source, favs = "model", [d["num"] for d in sorted(out_runners, key=lambda d: d["rank"]) if d["num"] in by][:3]
     won = beaters(favs[0], line_data, set(nums))                  # ceux qui ont battu le 1er favori disputent le tournoi au même titre que lui
     heads = favs + sorted(n for n in won if n not in favs)
+    # résultat croisé : favoris + tous ceux qui ont battu L'UN des favoris (direct ou indirect) + ceux jugés meilleurs
+    # qu'eux face aux adversaires communs (`crossed`) ; chacun affronte tous les partants, le podium sort de ce groupe
+    if crossed is not None:
+        extra_heads = set(crossed) | {n for f in favs for n in beaters(f, line_data, set(nums))}
+        heads += sorted(n for n in extra_heads if n in by and n in model and n not in heads)
     hist = _history(conn, [by[n]["horse_key"] for n in heads], race["date"])
     refs = {n: references(hist.get(by[n]["horse_key"], []), race) for n in heads}
     hums = {n: human(conn, race, by[n]) for n in heads}
@@ -258,7 +263,7 @@ def analyse(conn, race, rrows, out_runners, line_data, better=()):
     challengers += [{"num": n, "name": by[n]["name"], "odds": odds.get(n), "line": "communs", "fav": n in favs, "rank": pos[n], "p": round(bt[n], 4)} for n in extra]
     group = group_tournament(conn, race, by, model, line_data, [c["num"] for c in challengers])
     challengers = sorted(({**c, **group[c["num"]]} for c in challengers), key=lambda c: c["group_rank"])
-    top = order[:3]
+    top = [n for n in order if crossed is None or n in heads][:3]
     ranking = [{"num": n, "name": by[n]["name"], "p": round(bt[n], 4), "fav": n in favs, "excluded": False} for n in order]
     # case de synthèse : un résumé par favori + le podium du tournoi
     synth = {"favorites": [{"num": f["num"], "name": f["name"], "fav_rank": f["fav_rank"], "odds": f["odds"],

@@ -193,7 +193,15 @@ def export_day(conn, date_iso, out=None, predict=True, main=True, only=None, rec
         try:                                                      # méthode experte : bloc séparé, lecture seule
             ref = (opp.get("ref") or {}).get("num")          # « meilleurs face aux adversaires communs » : seulement si même référence (le favori)
             better = [c["num"] for c in (opp.get("cross") or {}).values() if c.get("verdict") == "SUPERIEUR"] if fav and ref == fav["num"] else []
-            exp = expert.analyse(conn, race, rrows, res["runners"], line_data, better)
+            crossed = None                                # meilleurs face aux adversaires communs, contre CHACUN des 3 favoris
+            if priced:
+                crossed = set()
+                for _, n in priced[:3]:
+                    o = opp if n == ref else opportunity.analyse(conn, race, rrows, res["runners"],
+                        {"ref_num": n, "ref_name": names.get(n), "ref_kind": "market", "ref_odds": info.get(n, {}).get("odds"),
+                         **favorite_lines(n, line_data, names, {d["num"]: d["p_win"] for d in res["runners"]})})
+                    crossed |= {c["num"] for c in (o.get("cross") or {}).values() if c.get("verdict") == "SUPERIEUR"}
+            exp = expert.analyse(conn, race, rrows, res["runners"], line_data, better, crossed)
         except Exception as e:
             exp = {"error": str(e)}
         choice = None

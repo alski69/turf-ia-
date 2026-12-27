@@ -260,7 +260,7 @@ def analyse(conn, race, rrows, out_runners, line_data, better=(), crossed=None):
     # liste du bas : on ajoute ceux qui font mieux que le 1er favori face aux adversaires communs, puis tournoi ENTRE EUX
     # (n'entre pas dans le tournoi complet : podium, synthèse et classement ne changent pas)
     extra = [n for n in better if n in by and n not in won and n != favs[0]]
-    challengers += [{"num": n, "name": by[n]["name"], "odds": odds.get(n), "line": "communs", "fav": n in favs, "rank": pos[n], "p": round(bt[n], 4)} for n in extra]
+    challengers += [{"num": n, "name": by[n]["name"], "odds": odds.get(n), "line": "communs", "fav": n in favs, "rank": pos[n], "p": round(bt[n], 4), **score(n)} for n in extra]
     group = group_tournament(conn, race, by, model, line_data, [c["num"] for c in challengers])
     challengers = sorted(({**c, **group[c["num"]]} for c in challengers), key=lambda c: c["group_rank"])
     top = [n for n in order if crossed is None or n in heads][:3]

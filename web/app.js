@@ -666,7 +666,7 @@ function horseImpl(id, num) {
   }
   const FL = r.fav_lines;
   const favCard = !FL ? "" : `<h2>Face ${FL.ref_kind === "model" ? "à notre n°1" : "au favori"} <span class="mut">(${FL.ref_num} ${esc(FL.ref_name || "")})</span></h2>
-    <div class="card">${x.num === FL.ref_num ? "<b>C'est " + (FL.ref_kind === "model" ? "notre n°1" : "le favori du marché") + ".</b>" : vsChip(x, FL) + vsDetail((FL.by_num || {})[String(x.num)], FL)}</div>`;
+    <div class="card">${x.num === FL.ref_num ? "<b>C'est " + (FL.ref_kind === "model" ? "notre n°1" : "le favori du marché") + ".</b>" : vsChip(x, FL, r) + vsDetail((FL.by_num || {})[String(x.num)], FL)}</div>`;
   const maxp = Math.max(0.0001, ...(r.runners || []).map(h => (h.p_pub ?? h.p_win) || 0));
   app.innerHTML = `<button class="back" id="back">← ${esc(r.name || "Course")}</button>
     <div class="card"><div class="row"><span class="num">${x.num}</span><b class="big sp">${esc(x.name)}</b>
@@ -721,12 +721,25 @@ async function reunions(app) {
 }
 // positions face au favori (lignes directes / indirectes / aucune ligne)
 const refWord = fl => fl && fl.ref_kind === "model" ? "notre n°1" : "le favori";
-function vsChip(x, fl) {
+// « Aucune ligne » ne vaut qu'avec la référence : on dit à côté quels AUTRES partants ce cheval a rencontrés en direct
+function metOthers(x, r) {
+  const L = ((r && r.lines_by_horse) || {})[String(x.num)];
+  if (!L) return "";
+  const gone = new Set((r.runners || []).filter(h => h.non_partant).map(h => h.num));
+  const nums = (full, list) => (full || [...new Set((list || []).map(o => o.num))]).filter(n => !gone.has(n)).sort((a, b) => a - b);
+  const up = nums(L.beat_nums, L.beat), down = nums(L.lost_nums, L.lost);
+  const les = a => a.length === 1 ? `le ${a[0]}` : `les ${a.slice(0, -1).join(", ")} et ${a[a.length - 1]}`;
+  const part = (a, label, cls) => a.length ? `<span class="${cls}">${label} ${les(a)}</span>` : "";
+  const txt = [part(up.filter(n => !down.includes(n)), "a battu", "ok"), part(down.filter(n => !up.includes(n)), "battu par", "ko"),
+               part(up.filter(n => down.includes(n)), "victoires partagées avec", "")].filter(Boolean).join(" · ");
+  return txt ? `<div class="mut">Autres partants : ${txt}</div>` : "";
+}
+function vsChip(x, fl, r) {
   const w = refWord(fl);
   const t = {BEAT_DIRECT: [`✔ a battu ${w}`, "ok"], BEAT_INDIRECT: [`↪ a battu ${w} indirectement`, "ok"], LOST_DIRECT: [`✘ battu par ${w}`, "ko"],
              LOST_INDIRECT: [`✘ battu par ${w} indirectement`, "ko"], MET: [`≈ déjà croisé ${w} (ordre inconnu)`, "mut"],
-             NO_DATA: ["Historique incomplet", "mut"], NONE: ["Aucune ligne", "mut"], REF: [fl && fl.ref_kind === "model" ? "réf. : notre n°1" : "⭐ favori", "fav"]}[x.vs_fav];
-  return t ? `<div><span class="vs ${t[1]}">${t[0]}</span></div>` : "";
+             NO_DATA: ["Historique incomplet", "mut"], NONE: [`Aucune ligne avec ${w}`, "mut"], REF: [fl && fl.ref_kind === "model" ? "réf. : notre n°1" : "⭐ favori", "fav"]}[x.vs_fav];
+  return t ? `<div><span class="vs ${t[1]}">${t[0]}</span></div>${x.vs_fav === "NONE" ? metOthers(x, r) : ""}` : "";
 }
 function vsDetail(v, fl) {
   if (!v) return '<div class="mut">Données de lignes indisponibles.</div>';
@@ -793,7 +806,7 @@ async function reunionDetail(app, k) {
         <details class="vsbox parts" data-parts="${esc(r.race_id)}"${openParts.has(String(r.race_id)) ? " open" : ""}><summary>📋 Les partants <span class="mut">(${all.length}) · nos 5 premiers :</span>${sumNums(all.filter(x => x.rank).sort((a, b) => a.rank - b.rank).slice(0, 5), "pas encore de pronostic")}</summary>
         <table class="partants"><tr><th>N°</th><th>Cheval · jockey · musique</th><th>Cote</th><th>Conf.</th></tr>
         ${rs.map(x => `<tr class="rrow" data-id="${esc(r.race_id)}" data-num="${x.num}"><td><span class="num">${x.num}</span></td>
-          <td><b>${esc(x.name)}</b>${favTag(x)} ${shoeMini(x, r.discipline)}${x.role ? ` <span class="pill ${x.role}">${x.role}</span>` : ""}<div class="mut">${esc(x.jockey || "")}</div>${vsChip(x, fl)}${why(x)}${x.shoe_change ? `<div>${shoeChange(x)}</div>` : ""}${synHtml(x)}<div class="mut mus">${esc(x.music || "")}</div></td>
+          <td><b>${esc(x.name)}</b>${favTag(x)} ${shoeMini(x, r.discipline)}${x.role ? ` <span class="pill ${x.role}">${x.role}</span>` : ""}<div class="mut">${esc(x.jockey || "")}</div>${vsChip(x, fl, r)}${why(x)}${x.shoe_change ? `<div>${shoeChange(x)}</div>` : ""}${synHtml(x)}<div class="mut mus">${esc(x.music || "")}</div></td>
           <td class="cote">${coteTd(x)}</td><td>${(x.confidence || 0).toFixed(0)}%<div class="mut">${x.rank ? x.rank + "ᵉ" : ""}</div></td></tr>`).join("")}</table></details></div>`;
     }).join("");
   $("#back").onclick = () => { state.reunion = null; state.pendingY = state.listY || 0; render(); };

@@ -39,7 +39,8 @@ def horse_lines(num, line_data, names):
                     "via_num": c.get("via_num"), "d1": c["d1"], "h1": c["h1"], "dist1": c["dist1"],
                     "d2": c["d2"], "h2": c["h2"], "dist2": c["dist2"]}
     return {"beat": beat[:12], "lost": lost[:12], "beat_count": len({b["num"] for b in beat}),
-            "lost_count": len({b["num"] for b in lost}), "field": max(len(names) - 1, 0),
+            "lost_count": len({b["num"] for b in lost}),
+            "beat_nums": sorted({b["num"] for b in beat}), "lost_nums": sorted({b["num"] for b in lost}), "field": max(len(names) - 1, 0),
             "indirect_up": [mk(c) for c in chains if c["x"] == num][:6],        # A > B > ce cheval
             "indirect_down": [mk(c) for c in chains if c["a"] == num][:6]}      # ce cheval > B > X
 

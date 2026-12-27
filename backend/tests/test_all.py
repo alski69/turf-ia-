@@ -1616,3 +1616,13 @@ def test_expert_tournament_includes_horses_that_beat_the_favourite(conn):
     assert rank(e, last) < rank(no, last)                                          # avoir battu le favori fait remonter dans le tournoi
     c = expert.choice_data(conn, race, rrows, R, ld)
     assert c["beaten_by"][str(fav)] == {str(last): "directe", str(mid): "indirecte", str(both): "indirecte"}
+
+
+def test_horse_lines_lists_every_opponent_met():
+    """Les numéros rencontrés sont complets même quand le détail affiché est tronqué à 12 confrontations."""
+    from turf import export
+    pair = lambda a, b, i: {"a": a, "b": b, "a_name": str(a), "b_name": str(b), "edge_a": 0.3, "unit": "s", "date": f"2026-{i % 12 + 1:02d}-01",
+                            "hippodrome": "X", "dist": 2100, "place_a": 1, "place_b": 2}
+    ld = {"pairs": [pair(1, b, b) for b in range(2, 17)] + [pair(2, 1, 3)], "chains": []}
+    L = export.horse_lines(1, ld, {n: str(n) for n in range(1, 17)})
+    assert len(L["beat"]) == 12 and L["beat_nums"] == list(range(2, 17)) and L["lost_nums"] == [2]

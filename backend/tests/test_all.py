@@ -1626,3 +1626,13 @@ def test_horse_lines_lists_every_opponent_met():
     ld = {"pairs": [pair(1, b, b) for b in range(2, 17)] + [pair(2, 1, 3)], "chains": []}
     L = export.horse_lines(1, ld, {n: str(n) for n in range(1, 17)})
     assert len(L["beat"]) == 12 and L["beat_nums"] == list(range(2, 17)) and L["lost_nums"] == [2]
+
+
+def test_vincennes_only_for_expert_lines():
+    """À Vincennes, seule la méthode experte se limite aux lignes de Vincennes ; le pronostic garde tous les hippodromes."""
+    from turf import lines as L
+    r = {"discipline": "ATTELE", "hippodrome": "PARIS-VINCENNES"}
+    assert L.line_hippo(r) is None
+    assert L.line_hippo({**r, "expert_lines": True}) == "PARIS-VINCENNES"
+    assert L.line_hippo({**r, "discipline": "MONTE", "expert_lines": True}) == "PARIS-VINCENNES"
+    assert L.line_hippo({"discipline": "ATTELE", "hippodrome": "ENGHIEN", "expert_lines": True}) is None

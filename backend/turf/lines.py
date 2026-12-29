@@ -45,7 +45,10 @@ def _days(a: str, b: str) -> int:
 
 def line_hippo(race):
     """Plat : les lignes (directes ET indirectes) ne se font que sur les courses courues au MÊME hippodrome qu'aujourd'hui.
-    En PSF, les hippodromes réunis (db.PSF_GROUPS) comptent comme un seul : un tuple de noms est alors renvoyé."""
+    En PSF, les hippodromes réunis (db.PSF_GROUPS) comptent comme un seul : un tuple de noms est alors renvoyé.
+    Méthode experte seulement (race["expert_lines"]) : à Vincennes, attelé comme monté, uniquement les lignes de Vincennes."""
+    if race.get("expert_lines") and "VINCENNES" in (race.get("hippodrome") or "").upper():
+        return race["hippodrome"]
     if race.get("discipline") != "PLAT":
         return None
     return db.psf_group(race) or race.get("hippodrome")

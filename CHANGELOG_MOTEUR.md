@@ -119,3 +119,7 @@ Retour en arrière : retirer les appels `foreign_odds()` de `cli.py`.
 - Liste du bas : inchangée.
 - Mesure (69 courses de trot, 24 au 27/12, cotes finales, calcul après coup) : gagnant dans les 3 = 43 (avant : 45 ; les 3 favoris : 48). Aucun gain démontré ; échantillon petit.
 - Retour en arrière : annuler ce commit.
+
+## 30/12/2026 — Lignes des courses à l'étranger (données, pas de réglage)
+- Courses passées ZEturf (base horspmu) ajoutées le temps de publier pour les partants des réunions hors PMU, puis retirées.
+- Noms abîmés par la source (« ï¿½ » à la place de Ø) : même clé que le nom correct.

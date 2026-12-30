@@ -1804,3 +1804,31 @@ def test_gel_arrivee_ne_change_rien(conn, monkeypatch):
     assert feedback.settle_race(conn, "r")["scored"]                     # le bilan de la course est toujours mesuré
     assert engine.get_weights(conn, "PLAT") == poids
     assert conn.execute("SELECT COUNT(*) FROM model_state").fetchone()[0] == 0
+
+
+def test_nom_abime_meme_cle_que_la_lettre_norvegienne():
+    from turf.config import horse_key
+    assert horse_key("BJï¿½RLIMINDI") == horse_key("BJØRLIMINDI") == horse_key("BJÏ¿½RLIMINDI") == "BJRLIMINDI"
+    assert horse_key("ROKKE T\ufffdFFA") == "ROKKETFFA"
+    assert horse_key("Éclair d'Été") == "ECLAIRDETE"
+
+
+def test_courses_zeturf_ajoutees_puis_retirees(tmp_path, monkeypatch):
+    import sqlite3
+    from turf import anciennes, db
+    conn = db.connect(str(tmp_path / "t.sqlite"))
+    conn.execute("INSERT INTO races(race_id,date,reunion,course,discipline,source) VALUES('R','2026-12-30',8,1,'ATTELE','ZETURF')")
+    for n, k in ((1, "AAA"), (2, "BBB")):
+        conn.execute("INSERT INTO runners(race_id,num,horse_key,name,status) VALUES('R',?,?,?,'PARTANT')", (n, k, k))
+    conn.execute("INSERT INTO hist_races(hist_id,date,hippodrome,discipline) VALUES('H','2026-11-01','X','ATTELE')")
+    conn.execute("INSERT INTO hist_results(hist_id,horse_key,place,code) VALUES('H','BBB',1,'OK')")
+    z = sqlite3.connect(tmp_path / "z.sqlite")
+    z.execute("CREATE TABLE zrides(date,hippo,reunion,course,discipline,distance,horse_key,place)")
+    z.executemany("INSERT INTO zrides VALUES(?, 'Y', 1, 1, 'ATTELE', 2100, ?, ?)",
+                  [("2026-10-01", "AAA", 1), ("2026-10-01", "BBB", 2), ("2026-11-02", "AAA", 1), ("2026-11-02", "BBB", 2)])
+    z.commit(); z.close()
+    monkeypatch.setenv("TURF_HORSPMU", str(tmp_path / "z.sqlite"))
+    ids = lambda: sorted(r[0] for r in conn.execute("SELECT hist_id FROM hist_races"))
+    with anciennes.le_temps_de_publier(conn, "2026-12-30"):
+        assert ids() == ["H", "ZR|2026-10-01|Y|1"]          # la course à un jour d'une course connue n'est pas doublée
+    assert ids() == ["H"]

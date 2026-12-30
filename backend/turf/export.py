@@ -1,7 +1,7 @@
 """Export JSON statique consommé par la PWA (hébergée gratuitement sur GitHub Pages)."""
 from __future__ import annotations
 import json, os, pathlib, datetime as dt
-from . import db, engine, config, music, opportunity, expert, outsider, synthese, shoes, combos
+from . import anciennes, db, engine, config, music, opportunity, expert, outsider, synthese, shoes, combos
 from .lines import compute_lines
 from .features import trainer_context, race_inputs
 
@@ -275,10 +275,12 @@ def export_day(conn, date_iso, out=None, predict=True, main=True, only=None, rec
 
 def publish_day(conn, date_iso, out=None, predict=True):
     """Publie `date_iso` ET la veille (arrivées, lignes, résultats restent consultables, y compris sur un écran resté ouvert)."""
-    n = export_day(conn, date_iso, out=out, predict=predict)
+    with anciennes.le_temps_de_publier(conn, date_iso):
+        n = export_day(conn, date_iso, out=out, predict=predict)
     prev = (dt.date.fromisoformat(date_iso) - dt.timedelta(days=1)).isoformat()
     try:
-        export_day(conn, prev, out=out, predict=False, main=(n == 0))     # jour cible vide (panne de collecte) : la veille reste la page d'accueil
+        with anciennes.le_temps_de_publier(conn, prev):
+            export_day(conn, prev, out=out, predict=False, main=(n == 0))     # jour cible vide (panne de collecte) : la veille reste la page d'accueil
     except Exception as e:                                        # la veille est un bonus : jamais bloquant
         print({"prev_day_export": "échec", "error": str(e)})
     for d in (date_iso, prev):

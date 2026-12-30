@@ -26,7 +26,8 @@ def norm_discipline(s):
 
 def horse_key(name):
     """Clé stable d'un cheval : nom sans accents/ponctuation, majuscules."""
-    s = unicodedata.normalize("NFKD", str(name or "")).encode("ascii", "ignore").decode()
+    s = re.sub("ï¿½|\ufffd", "", str(name or ""), flags=re.I)      # lettre abîmée par la source (ex. Ø) : même clé que « Ø », qui disparaît aussi
+    s = unicodedata.normalize("NFKD", s).encode("ascii", "ignore").decode()
     return re.sub(r"[^A-Z0-9]", "", s.upper())
 
 

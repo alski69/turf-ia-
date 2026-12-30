@@ -1781,3 +1781,15 @@ def test_gel_arrivee_ne_change_rien(conn, monkeypatch):
     assert feedback.settle_race(conn, "r")["scored"]                     # le bilan de la course est toujours mesuré
     assert engine.get_weights(conn, "PLAT") == poids
     assert conn.execute("SELECT COUNT(*) FROM model_state").fetchone()[0] == 0
+
+
+# ------------------------------------------------------------ audit A : un pronostic réécrit après le départ n'est pas « réel »
+def test_real_ignore_ligne_ancienne_non_partant(conn):
+    import datetime as dt
+    ts = int(dt.datetime(2026, 12, 13, 14, 0, tzinfo=dt.timezone.utc).timestamp() * 1000)
+    for rid, tard in (("reecrite", "2026-12-13T19:44:00+00:00"), ("honnete", "2026-12-13T13:00:00+00:00")):
+        db.upsert(conn, "races", {"race_id": rid, "date": "2026-12-13", "discipline": "PLAT", "start_ts": ts, "status": "SETTLED"})
+        for num, statut, heure in ((1, "NON_PARTANT", "2026-12-13T08:00:00+00:00"), (2, "PARTANT", tard), (3, "PARTANT", tard)):
+            db.upsert(conn, "runners", {"race_id": rid, "num": num, "name": f"H{num}", "horse_key": f"H{num}", "status": statut})
+            db.upsert(conn, "predictions", {"race_id": rid, "num": num, "created_at": heure, "rank": num})
+    assert export.real_race_ids(conn) == {"honnete"}

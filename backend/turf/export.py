@@ -311,8 +311,11 @@ def _now_ms():
 def real_race_ids(conn):
     """Courses dont le pronostic a été produit AVANT le départ (les rejeux sur le passé sont exclus de tout affichage de réussite)."""
     ids = set()
-    for r in db.rows(conn, """SELECT r.race_id, r.start_ts, MIN(p.created_at) c FROM races r JOIN predictions p USING(race_id)
-                              WHERE r.status='SETTLED' GROUP BY r.race_id"""):
+    # le DERNIER enregistrement d'un partant doit précéder le départ : une seule ligne ancienne (cheval devenu non-partant)
+    # ne suffit plus à valider un pronostic réécrit après coup (15 courses du 13/12).
+    for r in db.rows(conn, """SELECT r.race_id, r.start_ts, MAX(p.created_at) c FROM races r JOIN predictions p USING(race_id)
+                              JOIN runners ru ON ru.race_id=p.race_id AND ru.num=p.num
+                              WHERE r.status='SETTLED' AND ru.status='PARTANT' GROUP BY r.race_id"""):
         try:
             if r["start_ts"] and dt.datetime.fromisoformat(r["c"]).timestamp() * 1000 < r["start_ts"]:
                 ids.add(r["race_id"])
@@ -383,7 +386,7 @@ def export_memory(conn, out=None, days=90):
             win = arr[0]["num"] if arr else None
             # « réel » = pronostic produit AVANT le départ ; sinon simulation rétroactive (rattrapage d'apprentissage sur le passé)
             try:
-                made = dt.datetime.fromisoformat(pr[0]["created_at"]).timestamp() * 1000
+                made = max(dt.datetime.fromisoformat(x["created_at"]).timestamp() for x in pr) * 1000
                 is_real = bool(r["start_ts"]) and made < r["start_ts"]
             except Exception:
                 is_real = False

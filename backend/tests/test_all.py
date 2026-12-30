@@ -1807,3 +1807,13 @@ def test_metrique_ex_aequo():
         assert m["logloss"] == pytest.approx(-(math.log(0.3) + math.log(0.2)) / 2)
     seul = feedback.metric_row(race, [{"num": 1, "finish_pos": 1}, {"num": 2, "finish_pos": 2}], preds)
     assert seul["winner_rank"] == 1 and seul["logloss"] == pytest.approx(-math.log(0.5))
+
+
+# ------------------------------------------------------------ audit H : « à distance » n'est pas une faute d'allure
+@pytest.mark.parametrize("texte,faute", [
+    ("A terminé à distance.", False), ("A fini à nette distance du peloton.", False), ("Parcours à distance.", False),
+    ("A été distancé.", True), ("A été distancée à mi-ligne droite.", True), ("Rang après distancement.", True),
+    ("A commis une faute.", True)])
+def test_distance_et_faute(texte, faute):
+    tags = feedback._diagnose({"discipline": "ATTELE", "going_score": None}, {"finish_code": "OK", "comment": texte}, {}, None)
+    assert ("FAUTE_ALLURE" in tags) == faute

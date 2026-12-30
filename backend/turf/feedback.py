@@ -14,7 +14,7 @@ EXCUSED = {"MALCHANCE", "FAUTE_ALLURE", "CHUTE", "INCIDENT_COURSE"}   # incident
 
 KEYWORDS = [  # (tag, regex sur le commentaire d'après-course normalisé)
     ("MALCHANCE", r"enferme|gene|barre|bloque|boite|ecarte|mal parti|n.a pas eu de chance|coince|manque de place|handicape"),
-    ("FAUTE_ALLURE", r"faute|galop|irregulier|disqualif|distance|decroche.*allure|rompu"),
+    ("FAUTE_ALLURE", r"faute|galop|irregulier|disqualif|ete distancee?\b|distancement|decroche.*allure|rompu"),
     ("CHUTE", r"tombe|chute|desarconne|unseated"),
     ("TERRAIN", r"terrain|lourd|collant|souple|n.a pas apprecie le sol"),
     ("TACTIQUE", r"tactique|trop attentiste|mene|rythme|train lent|course lente|position|n.a pas ete ?pousse|ménagé|menage"),

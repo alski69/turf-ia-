@@ -29,7 +29,10 @@ jobs:
           TURF_SHADOW_DIR: "${{ github.workspace }}/data/shadow"
           TURF_RIDES_DB: "${{ github.workspace }}/data/rides.sqlite"
           TURF_REPORT_DIR: "${{ github.workspace }}/data/shadow_report"
-        run: python -m turf.cli shadowreport | tee "$GITHUB_WORKSPACE/data/shadow_report/summary.txt"
+        run: |
+          mkdir -p "$TURF_REPORT_DIR"          # tee ouvre le fichier avant que Python ne crée le dossier : le rapport échouait chaque nuit
+          set -o pipefail
+          python -m turf.cli shadowreport | tee "$TURF_REPORT_DIR/summary.txt"
       - name: Publier les rapports (branche orpheline shadow-report)
         run: |
           git config user.name "turf-bot"; git config user.email "turf-bot@users.noreply.github.com"

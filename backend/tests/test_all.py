@@ -1842,3 +1842,8 @@ def test_aucune_exception_muette_dans_la_publication():
     for i, l in enumerate(src):
         if re.match(r"\s*except", l):
             assert "alertes.signaler" in src[i + 1], f"ligne {i + 1}"
+
+
+def test_rapport_parallele_cree_son_dossier_avant_tee():
+    y = (pathlib.Path(__file__).resolve().parents[2] / ".github" / "workflows" / "shadow-report.yml").read_text()
+    assert y.index('mkdir -p "$TURF_REPORT_DIR"') < y.index("| tee")

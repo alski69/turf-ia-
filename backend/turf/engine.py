@@ -86,9 +86,10 @@ def top3_probs(p, seed, sims=6000):
     return np.bincount(order.ravel(), minlength=len(p)) / sims
 
 
-def places_payees(partants):
-    """Nombre de places payées : 2 pour une course de moins de 8 partants, 3 sinon."""
-    return 2 if partants < 8 else 3
+def places_payees(inscrits):
+    """Nombre de places payées au Simple Placé : 2 sous 8 chevaux INSCRITS au programme, 3 à partir de 8.
+    Règlement PMU, art. 31 : ce sont les inscrits qui comptent, un non-partant ne change pas le nombre de places."""
+    return 2 if inscrits < 8 else 3
 
 
 def top2_probs(p):
@@ -153,7 +154,8 @@ def analyse_race(conn, race_id, store=True, use_gbm=True, mask_odds=False):
         lp = m_alpha * np.log(p + 1e-9) + (1 - m_alpha) * np.log(pm + 1e-9)
         p = np.exp(lp - lp.max()); p /= p.sum()
     t3 = top3_probs(p, race_id)
-    places = places_payees(len(runners))
+    inscrits = conn.execute("SELECT COUNT(*) FROM runners WHERE race_id=?", (race_id,)).fetchone()[0]
+    places = places_payees(inscrits)
     exp = SPECS[disc].get("place_exp")                    # trot : pourcentages de placé ramenés vers le réel
     if exp:
         t_place = place_probs(p, places, *exp)

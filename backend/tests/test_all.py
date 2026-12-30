@@ -1700,6 +1700,29 @@ def test_analyse_places(conn, n, places):
     assert [r[0] for r in conn.execute("SELECT DISTINCT places FROM predictions")] == [places]
 
 
+@pytest.mark.parametrize("disc", ["PLAT", "ATTELE"])
+@pytest.mark.parametrize("inscrits,retraits,places", [(6, (2,), 2), (7, (1, 4), 2), (8, (8,), 3), (8, (1, 2, 3), 3), (12, (3, 5, 7, 9, 11), 3)])
+def test_non_partants(conn, disc, inscrits, retraits, places):
+    """Après un retrait : places fixées par les inscrits, probabilités refaites sur les partants restants, rien d'ancien gardé."""
+    db.upsert(conn, "races", {"race_id": "r", "date": "2026-12-20", "hippodrome": "PAU", "discipline": disc, "distance": 2000})
+    for i in range(1, inscrits + 1):
+        db.upsert(conn, "runners", {"race_id": "r", "num": i, "horse_key": f"H{i}", "name": f"H{i}", "status": "PARTANT", "odds": 1.5 + i})
+    avant = engine.analyse_race(conn, "r", use_gbm=False)["runners"]
+    assert len(avant) == inscrits
+    for i in retraits:
+        conn.execute("UPDATE runners SET status='NON_PARTANT' WHERE race_id='r' AND num=?", (i,))
+    apres = engine.analyse_race(conn, "r", use_gbm=False)["runners"]
+    restants = set(range(1, inscrits + 1)) - set(retraits)
+    assert {x["num"] for x in apres} == restants and {x["places"] for x in apres} == {places}
+    assert sum(x["p_pub"] for x in apres) == pytest.approx(1.0)
+    assert sum(x["p_place"] for x in apres) == pytest.approx(places, abs=1e-6)
+    gardes = {n: (p, k) for n, p, k in conn.execute("SELECT num, p_place, places FROM predictions WHERE race_id='r'")}
+    assert set(gardes) == restants
+    for x in apres:
+        assert gardes[x["num"]] == (pytest.approx(x["p_place"]), places)
+        assert x["confidence"] <= min(95.0, 100 * x["p_place"]) + 1e-9
+
+
 # ------------------------------------------------------------ prudence sur les places au trot
 def _places_brutes(p, places, a, b):
     import itertools

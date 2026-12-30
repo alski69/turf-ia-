@@ -458,7 +458,7 @@ function withMyFav(r, favs) {
     return Math.pow(m[i] + 1e-9, a) * Math.pow(q + 1e-9, 1 - a); });
   const sp = p.reduce((u, v) => u + v, 0); p = p.map(v => v / sp);
   // chance d'être dans les 3 premiers (calcul exact du même modèle que le moteur)
-  // moins de 8 partants : 2 places payées, on s'arrête aux 2 premiers. Au trot, mêmes exposants de prudence que le moteur.
+  // 2 places payées (moins de 8 inscrits au programme, calculé par le moteur) : on s'arrête aux 2 premiers. Au trot, mêmes exposants de prudence que le moteur.
   const [ea, eb] = (r.model || {}).place_exp || [1, 1];
   const q = p.map(v => v ** ea), s = p.map(v => v ** eb), sq = q.reduce((u, v) => u + v, 0), ss = s.reduce((u, v) => u + v, 0);
   const t3 = p.slice();
@@ -466,7 +466,7 @@ function withMyFav(r, favs) {
     if (i === j) return;
     const two = pi * q[j] / (sq - q[i]);
     t3[j] += two;
-    if (xs.length < 8) return;
+    if (xs[0].places === 2) return;
     p.forEach((pk, k) => { if (k !== i && k !== j) t3[k] += two * s[k] / Math.max(1e-12, ss - s[i] - s[j]); });
   }));
   return xs.map((x, i) => ({num: x.num, name: x.name, p: p[i],

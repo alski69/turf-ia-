@@ -2,6 +2,8 @@ import json, pathlib, sys, statistics
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 import pytest
 from turf import db, music, synthetic, lines, training, engine, feedback, export
+from turf import config, features, reprise
+from turf.config import horse_key
 from turf.collect import pmu
 
 FX = pathlib.Path(__file__).parent / "fixtures"
@@ -1870,3 +1872,80 @@ def test_aucune_exception_muette_dans_la_publication():
 def test_rapport_parallele_cree_son_dossier_avant_tee():
     y = (pathlib.Path(__file__).resolve().parents[2] / ".github" / "workflows" / "shadow-report.yml").read_text()
     assert y.index('mkdir -p "$TURF_REPORT_DIR"') < y.index("| tee")
+
+
+# ------------------------------------------------------------ corrections de données (éteintes par défaut)
+def test_corrections_eteintes_par_defaut():
+    assert (config.LIGNES_PAR_SURFACE, config.MARGES_SANS_ESTIMATION, config.GAINS_ZERO_REELS) == (False, False, False)
+
+
+def test_abreviations_d_ecart():
+    assert [pmu.parse_margin(s) for s in ("CTE ENC.", "CTE TETE", "Ex-Aequo")] == [0.25, 0.1, 0.0]
+    assert pmu.parse_margin("LOIN") is None
+
+
+def test_marges_sans_estimation():
+    rows = [(1, None), (2, "1 L"), (3, "Loin"), (4, "Nez")]
+    assert pmu.accumulate_margins(rows, estimer=True) == [0.0, 1.0, 2.5, 2.55]
+    assert pmu.accumulate_margins(rows, estimer=False) == [0.0, 1.0, None, None]
+    assert pmu.accumulate_margins([(1, None), (2, "1 L"), (7, "1 L")], estimer=False) == [0.0, 1.0, None]   # 3e à 6e absents
+    assert pmu.accumulate_margins([(1, None), (1, None), (3, "2 L")], estimer=False) == [0.0, 0.0, 2.0]     # ex æquo en tête
+    assert pmu.accumulate_margins([(2, None), (3, "1 L")], estimer=False) == [None, None]
+
+
+def test_marges_absurdes():
+    a = lines.sane_margins([{"place": 1, "margin": 64719.5}, {"place": 2, "margin": 1.0}])
+    assert [r["margin"] for r in a] == [None, None]
+    b = lines.sane_margins([{"place": 1, "margin": 0.0}, {"place": 2, "margin": 60.0}, {"place": 3, "margin": 900.0}])
+    assert [r["margin"] for r in b] == [0.0, 60.0, None]
+
+
+@pytest.mark.parametrize("hippo,surface,attendu", [
+    ("PAU", "GAZON", {"ASCOT"}), ("PAU", "PSF", {"DEAUVILLE"}), ("PAU", "INCONNUE", set()),
+    ("DEAUVILLE", "PSF", {"DEAUVILLE"}), ("CHANTILLY", "PSF", {"DEAUVILLE"}), ("DEAUVILLE", "GAZON", {"ASCOT"}),
+    ("VINCENNES", "INCONNUE", {"VINCENNES"})])
+def test_lignes_par_surface(conn, monkeypatch, hippo, surface, attendu):
+    monkeypatch.setattr(config, "LIGNES_PAR_SURFACE", True)
+    trot = hippo == "VINCENNES"
+    disc = "ATTELE" if trot else "PLAT"
+    for hid, hp, surf, d in (("g", "ASCOT", "GAZON", disc), ("p", "DEAUVILLE", "PSF", disc), ("u", "LYON", None, disc),
+                             ("v", "VINCENNES", "INCONNUE", disc), ("o", "PAU", "GAZON", "OBSTACLE")):
+        db.upsert(conn, "hist_races", {"hist_id": hid, "date": "2026-11-01", "hippodrome": hp, "discipline": d, "distance": 2000, "surface": surf})
+        for i, k in enumerate(("A", "B")):
+            db.upsert(conn, "hist_results", {"hist_id": hid, "horse_key": k, "place": i + 1, "margin": float(i), "rk": 72.0 + i, "code": "OK"})
+    race = {"discipline": disc, "date": "2026-12-20", "distance": 2000, "hippodrome": hippo, "surface": surface}
+    runners = [{"num": 1, "horse_key": "A", "name": "A"}, {"num": 2, "horse_key": "B", "name": "B"}]
+    res = lines.compute_lines(conn, race, runners)
+    assert {d["hippodrome"] for d in res["direct"]} == attendu
+
+
+def test_surface_completee_a_la_collecte(conn):
+    hr = {"hist_id": "2026-11-01|PAU|2000|X", "date": "2026-11-01", "hippodrome": "PAU", "discipline": "PLAT", "distance": 2000, "surface": "INCONNUE"}
+    rows = [{"horse_key": k, "place": i + 1, "margin": float(i)} for i, k in enumerate("ABC")]
+    hid, _ = db.store_hist(conn, hr, rows)
+    db.store_hist(conn, {**hr, "surface": "GAZON"}, rows)
+    db.store_hist(conn, {**hr, "surface": "PSF"}, rows)
+    assert conn.execute("SELECT surface FROM hist_races WHERE hist_id=?", (hid,)).fetchone()[0] == "GAZON"
+
+
+def test_gains_zero(conn, monkeypatch):
+    db.upsert(conn, "races", {"race_id": "r", "date": "2026-12-20", "hippodrome": "PAU", "discipline": "PLAT", "distance": 2000})
+    for i, (nb, gains) in enumerate(((5, None), (5, 100.0), (0, None), (5, 5000.0)), 1):
+        db.upsert(conn, "runners", {"race_id": "r", "num": i, "horse_key": f"H{i}", "name": f"H{i}", "nb_races": nb, "earnings": gains, "status": "PARTANT"})
+    race, runners = features.race_inputs(conn, "r")
+    lire = lambda: {n: features.build_raw(conn, race, runners)[0][n]["earn_start"] for n in (1, 3)}
+    assert lire() == {1: None, 3: None}
+    monkeypatch.setattr(config, "GAINS_ZERO_REELS", True)
+    assert lire() == {1: 0.0, 3: None}
+
+
+def test_reprise_officielle(conn):
+    db.store_hist(conn, {"hist_id": "h", "date": "2026-11-01", "hippodrome": "PAU", "discipline": "PLAT", "distance": 2000, "surface": "INCONNUE"},
+                  [{"horse_key": horse_key(n), "name": n, "place": p, "margin": m} for n, p, m in (("Un", 1, 0.0), ("Deux", 2, 1.5), ("Six", 6, 9.0))])
+    fiche = {"date": "2026-11-01", "dist": 2000, "pen": "Bon souple", "tp": None, "p": [
+        ["UN", 1, None, "PARTANT"], ["DEUX", 2, "TETE", "PARTANT"], ["TROIS", 3, "LOIN", "PARTANT"], ["SIX", 4, "1 L", "PARTANT"]]}
+    n = reprise.corriger(conn, [fiche])
+    assert n["rapprochees"] == 1
+    assert conn.execute("SELECT surface FROM hist_races").fetchone()[0] == "GAZON"
+    assert dict(conn.execute("SELECT horse_key, margin FROM hist_results")) == {
+        horse_key("Un"): 0.0, horse_key("Deux"): 0.2, horse_key("Six"): None}

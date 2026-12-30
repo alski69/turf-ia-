@@ -3,7 +3,7 @@ from __future__ import annotations
 import json, math, statistics
 from collections import defaultdict
 from datetime import date, timedelta
-from . import music as mu
+from . import config, music as mu
 from . import db
 from .db import rows
 from .disciplines import SPECS, MUSIC_DISCS
@@ -147,7 +147,10 @@ def build_raw(conn, race: dict, runners: list[dict]):
         f["form"] = mu.form(items)
         f["win_rate"] = _shrunk(r.get("nb_wins") or 0, n, 0.09, 8) - 0.09 if n else None
         f["place_rate"] = _shrunk(min(n, (r.get("nb_wins") or 0) + (r.get("nb_places") or 0)), n, 0.27, 8) - 0.27 if n else None
-        f["earn_start"] = math.log1p(max(r["earnings"], 0) / max(n, 1)) if r.get("earnings") else None
+        gains = r.get("earnings")
+        if config.GAINS_ZERO_REELS and gains is None and n and race.get("source") != "ZETURF":
+            gains = 0.0                       # le PMU envoie toujours le champ : vide en base = 0 € gagné
+        f["earn_start"] = math.log1p(max(gains, 0) / max(n, 1)) if gains or (config.GAINS_ZERO_REELS and gains == 0) else None
         if h:
             d = (date.fromisoformat(race["date"]) - date.fromisoformat(h[0]["date"])).days
             f["rest"] = -abs(math.log((d + 1) / 25.0))

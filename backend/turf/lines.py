@@ -20,13 +20,14 @@ import math
 from collections import defaultdict
 from datetime import date, timedelta
 import numpy as np
-from . import db
+from . import config, db
 
 YIELD_S_PER_KM_PER_100M = 0.12   # perte de vitesse (s/km) par 100 m de distance en plus
 HALF_LIFE_DAYS = 150.0
 RIDGE = 0.6
 LOOKBACK_DAYS = 540
 # Maillons des lignes indirectes : seuls les chevaux qui comptent vraiment dans la course servent de pont (A > B > X)
+MARGIN_MAX_L = 200.0      # au-delà, ce n'est pas un écart mais une erreur de lecture
 LINK_TOP_N = 5            # classé dans les 5 premiers...
 LINK_MAX_MARGIN_L = 2.0   # ... ou, au plat/obstacle, à 2 longueurs au plus du vainqueur
 LINK_MAX_RK_GAP = 0.4     # ... ou, au trot, à 0,4 s/km (réduction kilométrique) au plus du vainqueur
@@ -54,16 +55,38 @@ def line_hippo(race):
     return db.psf_group(race) or race.get("hippodrome")
 
 
-def _load_network(conn, keys, disc, before, hippo=None):
+def surface_filter(race):
+    """config.LIGNES_PAR_SURFACE -> (condition SQL, paramètres, hippodromes imposés) ; condition None = aucune ligne comparable.
+    Vincennes : Vincennes seul (une seule piste de trot, la surface n'a pas à être connue). Ailleurs : même surface connue,
+    tous hippodromes, étrangers compris ; en PSF, Deauville et Chantilly restent entre eux (demande du 26/12)."""
+    if "VINCENNES" in (race.get("hippodrome") or "").upper():
+        return "", [], race["hippodrome"]
+    s = race.get("surface")
+    if not s or s == "INCONNUE":
+        return None, [], None
+    groupe = next((g for g in db.PSF_GROUPS if db.track_key(race.get("hippodrome"), "PLAT") in g), None)
+    return " AND h.surface=?", [s], (groupe if s == "PSF" and race.get("discipline") == "PLAT" else None)
+
+
+def sane_margins(rows):
+    """config.MARGES_SANS_ESTIMATION : écarts impossibles (vainqueur à plus de 0, plus de 200 longueurs) rendus inconnus."""
+    faux = any(r.get("place") == 1 and (r.get("margin") or 0) > 0 for r in rows)
+    for r in rows:
+        if faux or (r.get("margin") or 0) > MARGIN_MAX_L:
+            r["margin"] = None
+    return rows
+
+
+def _load_network(conn, keys, disc, before, hippo=None, cond="", cond_args=()):
     since = (date.fromisoformat(before) - timedelta(days=LOOKBACK_DAYS)).isoformat()
     ph = ",".join("?" * len(keys))
     group = isinstance(hippo, tuple)
     hv = sorted({v for h in (hippo if group else (hippo,)) for v in db.hippo_variants(conn, h, disc)}) if hippo else []
-    sand = " AND UPPER(h.going) LIKE 'PSF%'" if group else ""
+    sand = cond if cond else (" AND UPPER(h.going) LIKE 'PSF%'" if group else "")
     ids = [r[0] for r in conn.execute(
         f"""SELECT DISTINCT r.hist_id FROM hist_results r JOIN hist_races h USING(hist_id)
             WHERE r.horse_key IN ({ph}) AND h.date<? AND h.date>=? AND h.discipline=? AND COALESCE(h.mixed,0)=0""" + (f" AND h.hippodrome IN ({','.join('?' * len(hv))})" if hippo else "") + sand,
-        [*keys, before, since, disc] + (hv if hippo else []))]
+        [*keys, before, since, disc] + (hv if hippo else []) + list(cond_args))]
     races, results = {}, defaultdict(list)
     for i in range(0, len(ids), 400):
         chunk = ids[i:i + 400]
@@ -72,6 +95,9 @@ def _load_network(conn, keys, disc, before, hippo=None):
             races[r["hist_id"]] = dict(r)
         for r in conn.execute(f"SELECT * FROM hist_results WHERE hist_id IN ({qs})", chunk):
             d = dict(r); d["rk"] = db.sane_rk(d.get("rk")); results[r["hist_id"]].append(d)
+    if config.MARGES_SANS_ESTIMATION:
+        for rs in results.values():
+            sane_margins(rs)
     return races, results
 
 
@@ -108,7 +134,11 @@ def compute_lines(conn, race: dict, runners: list[dict]) -> dict:
              "meetings": [], "with_history": []}
     if len(keys) < 2:
         return empty
-    races, results = _load_network(conn, keys, disc, race["date"], line_hippo(race))
+    if config.LIGNES_PAR_SURFACE:
+        cond, args, hippo = surface_filter(race)
+        races, results = ({}, {}) if cond is None else _load_network(conn, keys, disc, race["date"], hippo, cond, args)
+    else:
+        races, results = _load_network(conn, keys, disc, race["date"], line_hippo(race))
     if not races:
         return empty
 

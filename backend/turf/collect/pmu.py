@@ -59,7 +59,8 @@ def _rk_seconds(x):
 
 _MARGIN_WORDS = {"NEZ": 0.05, "UN NEZ": 0.05, "CTE": 0.1, "CT": 0.1, "COURTE TETE": 0.1, "TETE": 0.2, "T": 0.2,
                  "CE": 0.25, "COURTE ENCOLURE": 0.25, "ENCOLURE": 0.3, "E": 0.3, "ENC": 0.3,
-                 "DEAD HEAT": 0.0, "DEAD HEAT ALT": 0.0}
+                 "CTE TETE": 0.1, "CTE TETE.": 0.1, "CTE ENC": 0.25, "CTE ENC.": 0.25,   # abréviations de la fiche des partants
+                 "DEAD HEAT": 0.0, "DEAD HEAT ALT": 0.0, "EX AEQUO": 0.0}
 
 
 def parse_margin(s):
@@ -91,13 +92,22 @@ def parse_margin(s):
 DEFAULT_GAP_L = 1.5   # écart ESTIMÉ par place quand le texte est illisible (« ALL », vide, distancé…) ou qu'un classé manque
 
 
-def accumulate_margins(rows):
+def _ex_aequo(rows, place):
+    """Nombre de chevaux à cette place : après un ex æquo à deux au 1er rang, le suivant est 3e sans qu'il manque personne."""
+    return max(1, sum(1 for p, _ in rows if p == place))
+
+
+def accumulate_margins(rows, estimer=None):
     """rows = [(place, texte_écart_avec_le_précédent)] des CLASSÉS, triés par place (le 1er = vainqueur).
     -> [longueurs derrière le vainqueur], une valeur par ligne.
     Avant : un seul écart illisible mettait tout le reste à None, et les chevaux suivants perdaient leur avantage en longueurs.
     Maintenant : un écart illisible est estimé (1,5 L par place) et l'addition continue ; une place sautée (classé absent
-    de la liste) ajoute aussi 1,5 L par place manquante ; deux chevaux à égalité de place gardent la même marge."""
-    out, cum, prev = [], 0.0, None
+    de la liste) ajoute aussi 1,5 L par place manquante ; deux chevaux à égalité de place gardent la même marge.
+    estimer=False (config.MARGES_SANS_ESTIMATION) : rien n'est inventé ; dès qu'un écart manque, la marge de ce cheval et de tous
+    les suivants vaut None."""
+    if estimer is None:
+        estimer = not config.MARGES_SANS_ESTIMATION
+    out, cum, prev, fiable = [], 0.0, None, True
     for i, (place, gap) in enumerate(rows):
         if i > 0:
             if place is not None and prev is not None and place == prev:
@@ -105,9 +115,13 @@ def accumulate_margins(rows):
             else:
                 step = max(1, (place - prev) if (place is not None and prev is not None) else 1)
                 g = parse_margin(gap)
-                g = DEFAULT_GAP_L * step if g is None else g + DEFAULT_GAP_L * (step - 1)
+                if not estimer and (g is None or step > _ex_aequo(rows, prev)):
+                    fiable = False
+                g = (DEFAULT_GAP_L * step if g is None else g + DEFAULT_GAP_L * (step - 1)) if estimer else (g or 0.0)
             cum += g
-        out.append(round(cum, 2))
+        if i == 0 and not estimer and place not in (None, 1):
+            fiable = False                                       # le vainqueur manque : aucune longueur n'est sûre
+        out.append(round(cum, 2) if estimer or fiable else None)
         prev = place
     return out
 

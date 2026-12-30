@@ -11,6 +11,12 @@ TROT = ("ATTELE", "MONTE")
 # turf/reglages_figes.json. Ne repasser à True que sur une branche d'essai, jamais sur la version en ligne sans accord écrit.
 APPRENTISSAGE_AUTO = False
 
+# Corrections de données du 30/12/2026, ÉTEINTES : elles changent des pronostics. Ne passer à True qu'avec l'accord du propriétaire,
+# après lecture du bilan de rejeu.
+LIGNES_PAR_SURFACE = False        # lignes : même discipline ET même surface, tous hippodromes (PSF Deauville/Chantilly réunis ; Vincennes seul)
+MARGES_SANS_ESTIMATION = False    # écart illisible ou manquant : longueurs inconnues (au lieu de 1,5 estimée) ; valeurs absurdes ignorées
+GAINS_ZERO_REELS = False          # PMU : un cheval ayant couru sans rien gagner vaut 0 (au lieu de « inconnu »)
+
 _DISC = {"PLAT": "PLAT", "ATTELE": "ATTELE", "MONTE": "MONTE", "TROTATTELE": "ATTELE", "TROTMONTE": "MONTE",
          "HAIE": "OBSTACLE", "HAIES": "OBSTACLE", "STEEPLE": "OBSTACLE", "STEEPLECHASE": "OBSTACLE",
          "CROSS": "OBSTACLE", "CROSSCOUNTRY": "OBSTACLE", "OBSTACLE": "OBSTACLE"}

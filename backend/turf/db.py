@@ -113,6 +113,8 @@ def store_hist(conn, hr, rows, need_discipline=False):
         if hr.get("discipline") and hr["discipline"] != "MONTE":   # ancienne lecture Zone-Turf : « Mont… » (hippodrome) pris pour du monté
             conn.execute("UPDATE hist_races SET discipline=? WHERE hist_id=? AND discipline='MONTE' AND hippodrome LIKE '%MONT%'",
                          (hr["discipline"], hid))
+        if hr.get("surface") not in (None, "INCONNUE"):           # surface apprise après coup : on remplit le vide, sans rien écraser
+            conn.execute("UPDATE hist_races SET surface=? WHERE hist_id=? AND COALESCE(surface,'INCONNUE')='INCONNUE'", (hr["surface"], hid))
     else:
         if need_discipline and not hr.get("discipline"):
             return None, 0

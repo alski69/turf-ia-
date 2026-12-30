@@ -458,13 +458,16 @@ function withMyFav(r, favs) {
     return Math.pow(m[i] + 1e-9, a) * Math.pow(q + 1e-9, 1 - a); });
   const sp = p.reduce((u, v) => u + v, 0); p = p.map(v => v / sp);
   // chance d'être dans les 3 premiers (calcul exact du même modèle que le moteur)
-  // moins de 8 partants : 2 places payées, on s'arrête aux 2 premiers
+  // moins de 8 partants : 2 places payées, on s'arrête aux 2 premiers. Au trot, mêmes exposants de prudence que le moteur.
+  const [ea, eb] = (r.model || {}).place_exp || [1, 1];
+  const q = p.map(v => v ** ea), s = p.map(v => v ** eb), sq = q.reduce((u, v) => u + v, 0), ss = s.reduce((u, v) => u + v, 0);
   const t3 = p.slice();
   p.forEach((pi, i) => p.forEach((pj, j) => {
     if (i === j) return;
-    t3[j] += pi * pj / (1 - pi);
+    const two = pi * q[j] / (sq - q[i]);
+    t3[j] += two;
     if (xs.length < 8) return;
-    p.forEach((pk, k) => { if (k !== i && k !== j) t3[k] += pi * (pj / (1 - pi)) * (pk / Math.max(1e-12, 1 - pi - pj)); });
+    p.forEach((pk, k) => { if (k !== i && k !== j) t3[k] += two * s[k] / Math.max(1e-12, ss - s[i] - s[j]); });
   }));
   return xs.map((x, i) => ({num: x.num, name: x.name, p: p[i],
     confidence: Math.min(95, 100 * t3[i] * (0.55 + 0.45 * Math.min(1, (x.quality ?? 0) / 0.8)))})).sort((u, v) => v.p - u.p);
@@ -474,7 +477,7 @@ function myFavResult(r, favs) {
   if (!res) return "";
   return `<b>Pronostic avec tes favoris (${favs.join(" · ")})</b>${res.slice(0, 6).map((x, i) => `<div class="pk"><span class="mut">${i + 1}.</span> <span class="num">${x.num}</span> <b>${esc(x.name)}</b>${favs.includes(x.num) ? " ⭐" : ""} <span class="mut">${x.confidence.toFixed(0)}%</span></div>`).join("")}`;
 }
-const placeTxt = x => x.places === 2 ? `Placé (2 premiers) ${pct(x.p_place || 0)}` : `Top3 ${pct(x.p_top3 || 0)}`;
+const placeTxt = x => x.places === 2 ? `Placé (2 premiers) ${pct(x.p_place || 0)}` : `Top3 ${pct(x.p_place ?? x.p_top3 ?? 0)}`;
 const favLabel = (n, favs) => favs.includes(n) ? `${n} (fav. ${favs.indexOf(n) + 1})` : `${n}`;
 // analyse de TES favoris (courses étrangères) : même tournoi que la méthode experte, rejoué sur le téléphone
 function myFavAnalysis(r, favs) {

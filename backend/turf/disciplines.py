@@ -20,6 +20,8 @@ SPECS = {
     },
     "ATTELE": {
         "label": "Trot attelé",
+        # chances de placé : prudence sur les 2e et 3e positions (appris sur les 600 courses du 29/11 au 29/12/2026)
+        "place_exp": (0.83, 0.86),
         "weights": {**COMMON, "going_apt": 0.0, "rk_best": 0.70, "rk_recent": 0.50, "rk_dist": 0.30,
                     "recul": 0.35, "shoe_new": 0.15, "shoe_d4": 0.05, "dq_rate": 0.45,
                     "start_apt": 0.15},
@@ -28,6 +30,7 @@ SPECS = {
     },
     "MONTE": {
         "label": "Trot monté",
+        "place_exp": (0.62, 0.57),                 # idem, 229 courses du 21/10 au 29/12/2026
         "weights": {**COMMON, "going_apt": 0.10, "monte_form": 0.50, "monte_wr": 0.20, "weight_neg": 0.20,
                     "rk_best": 0.50, "rk_recent": 0.30, "gait_fault": 0.50, "monte_exp": 0.15,
                     "recul": 0.30, "tandem_rate": 0.35, "rk_dist": 0.20,

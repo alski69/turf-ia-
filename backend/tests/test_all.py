@@ -1690,3 +1690,46 @@ def test_analyse_places(conn, n, places):
     for x in res:
         assert x["confidence"] <= min(95.0, 100 * x["p_place"]) + 1e-9
     assert [r[0] for r in conn.execute("SELECT DISTINCT places FROM predictions")] == [places]
+
+
+# ------------------------------------------------------------ prudence sur les places au trot
+def _places_brutes(p, places, a, b):
+    import itertools
+    out = [0.0] * len(p)
+    for ordre in itertools.permutations(range(len(p)), places):
+        pr, pris = 1.0, []
+        for rang, i in enumerate(ordre):
+            w = [x ** (1, a, b)[rang] for x in p]
+            pr *= w[i] / sum(v for j, v in enumerate(w) if j not in pris)
+            pris.append(i)
+        for i in ordre:
+            out[i] += pr
+    return out
+
+
+@pytest.mark.parametrize("places", [2, 3])
+@pytest.mark.parametrize("a,b", [(1.0, 1.0), (0.83, 0.86), (0.62, 0.57)])
+def test_place_probs(places, a, b):
+    p = [0.4, 0.22, 0.14, 0.1, 0.08, 0.06]
+    r = engine.place_probs(p, places, a, b)
+    assert r == pytest.approx(_places_brutes(p, places, a, b))
+    assert sum(r) == pytest.approx(places)
+    assert list(r) == sorted(r, reverse=True)                          # l'ordre des chevaux ne change pas
+    if a < 1:
+        assert r[0] < engine.place_probs(p, places, 1, 1)[0]           # le favori est annoncé moins haut
+
+
+@pytest.mark.parametrize("disc", ["PLAT", "ATTELE", "MONTE", "OBSTACLE"])
+def test_prudence_seulement_au_trot(conn, disc):
+    db.upsert(conn, "races", {"race_id": "r", "date": "2026-12-20", "hippodrome": "PAU", "discipline": disc, "distance": 2000})
+    for i in range(1, 11):
+        db.upsert(conn, "runners", {"race_id": "r", "num": i, "horse_key": f"H{i}", "name": f"H{i}", "status": "PARTANT", "odds": 1.5 + i})
+    res = engine.analyse_race(conn, "r", use_gbm=False)
+    trot = disc in ("ATTELE", "MONTE")
+    assert bool(res["model"]["place_exp"]) == trot
+    assert sum(x["p_place"] for x in res["runners"]) == pytest.approx(3, abs=1e-6)
+    top = res["runners"][0]
+    if trot:
+        assert top["p_place"] < top["p_top3"]
+    else:
+        assert top["p_place"] == top["p_top3"]

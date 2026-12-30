@@ -97,6 +97,24 @@ def top2_probs(p):
     return p + p * (autres.sum() - autres)
 
 
+def place_probs(p, places, a, b):
+    """Chance d'être placé, les 2e et 3e positions étant rendues plus incertaines que la 1re : le vainqueur suit p,
+    le 2e p^a et le 3e p^b parmi les chevaux restants. a = b = 1 redonne le calcul de Plackett-Luce. La somme vaut `places`."""
+    p = np.asarray(p, float)
+    p = p / p.sum()
+    q = p ** a
+    reste = q.sum() - q                                # poids total des autres quand i a gagné
+    deux = np.outer(p / reste, q)                      # [i, j] = i 1er et j 2e
+    np.fill_diagonal(deux, 0)
+    total = p + deux.sum(0)
+    if places == 3:
+        s = p ** b
+        base = deux / np.maximum(s.sum() - s[:, None] - s[None, :], 1e-12)
+        np.fill_diagonal(base, 0)
+        total = total + s * (base.sum() - base.sum(0) - base.sum(1))
+    return total
+
+
 def analyse_race(conn, race_id, store=True, use_gbm=True, mask_odds=False):
     """mask_odds : ignore les cotes (rejeu d'apprentissage et pronostics de la veille, où elles n'existent pas)."""
     race, runners = race_inputs(conn, race_id)
@@ -134,7 +152,11 @@ def analyse_race(conn, race_id, store=True, use_gbm=True, mask_odds=False):
         p = np.exp(lp - lp.max()); p /= p.sum()
     t3 = top3_probs(p, race_id)
     places = places_payees(len(runners))
-    t_place = top2_probs(p) if places == 2 else t3        # chance d'être « placé » au sens des places payées
+    exp = SPECS[disc].get("place_exp")                    # trot : pourcentages de placé ramenés vers le réel
+    if exp:
+        t_place = place_probs(p, places, *exp)
+    else:
+        t_place = top2_probs(p) if places == 2 else t3    # chance d'être « placé » au sens des places payées
     order = np.argsort(-p)
     rank = {nums[i]: r + 1 for r, i in enumerate(order)}
     nrun = len(nums)
@@ -177,4 +199,4 @@ def analyse_race(conn, race_id, store=True, use_gbm=True, mask_odds=False):
         conn.execute(f"DELETE FROM predictions WHERE race_id=? AND num NOT IN ({','.join('?' * len(keep))})", [race_id, *keep])
         conn.commit()
     return {"race": race, "runners": out, "lines": lines["direct"][:40], "line_data": lines, "long_absent": absent, "model": {"version": version, "mode": "heuristique + GBM" if alpha > 0 else "heuristique seule", "gbm_alpha": alpha, "market_alpha": m_alpha,
-            "temperature": T}}
+            "temperature": T, "place_exp": list(exp) if exp else None}}

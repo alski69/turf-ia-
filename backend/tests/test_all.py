@@ -1793,3 +1793,17 @@ def test_real_ignore_ligne_ancienne_non_partant(conn):
             db.upsert(conn, "runners", {"race_id": rid, "num": num, "name": f"H{num}", "horse_key": f"H{num}", "status": statut})
             db.upsert(conn, "predictions", {"race_id": rid, "num": num, "created_at": heure, "rank": num})
     assert export.real_race_ids(conn) == {"honnete"}
+
+
+# ------------------------------------------------------------ audit I : ex æquo pour la victoire
+def test_metrique_ex_aequo():
+    import math
+    race = {"race_id": "r", "date": "2026-12-20", "discipline": "PLAT"}
+    preds = {1: {"rank": 1, "p_win": 0.5, "role": None}, 2: {"rank": 2, "p_win": 0.3, "role": None}, 3: {"rank": 3, "p_win": 0.2, "role": None}}
+    for ordre in ((3, 2, 1), (2, 3, 1)):                                # le résultat ne dépend pas de l'ordre de lecture
+        runners = [{"num": n, "finish_pos": 1 if n in (2, 3) else 3} for n in ordre]
+        m = feedback.metric_row(race, runners, preds)
+        assert m["winner_rank"] == 2 and m["winner_p"] == pytest.approx(0.25)
+        assert m["logloss"] == pytest.approx(-(math.log(0.3) + math.log(0.2)) / 2)
+    seul = feedback.metric_row(race, [{"num": 1, "finish_pos": 1}, {"num": 2, "finish_pos": 2}], preds)
+    assert seul["winner_rank"] == 1 and seul["logloss"] == pytest.approx(-math.log(0.5))

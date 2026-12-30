@@ -134,16 +134,18 @@ def partant_preds(preds, by_num):
 
 def metric_row(race, runners, preds):
     """Ligne de race_metrics d'une course réglée (partants seulement ; probabilité du gagnant ramenée aux seuls partants)."""
-    winner = next(r for r in runners if r["finish_pos"] == 1)
+    winners = [r for r in runners if r["finish_pos"] == 1 and r["num"] in preds]       # plusieurs en cas d'ex æquo
+    winner = min(winners, key=lambda r: preds[r["num"]]["rank"])                           # le mieux classé donne le rang
     actual_top3 = {r["num"] for r in runners if r["finish_pos"] and r["finish_pos"] <= 3}
     pred_top3 = {k for k, p in preds.items() if p["rank"] <= 3}
     tot = sum(p["p_win"] or 0 for p in preds.values()) or 1.0
-    wp = (preds[winner["num"]]["p_win"] or 0) / tot
+    wps = [(preds[w["num"]]["p_win"] or 0) / tot for w in winners]
+    wp = sum(wps) / len(wps)
     role_hit = ",".join(sorted({preds[w["num"]]["role"] for w in runners
                                 if w["finish_pos"] and w["finish_pos"] <= 3 and preds.get(w["num"], {}).get("role")}))
     return {"race_id": race["race_id"], "date": race["date"], "discipline": race["discipline"],
             "winner_rank": preds[winner["num"]]["rank"], "winner_p": wp, "top3_hits": len(actual_top3 & pred_top3),
-            "logloss": -math.log(max(wp, 1e-4)), "role_hit": role_hit}
+            "logloss": sum(-math.log(max(v, 1e-4)) for v in wps) / len(wps), "role_hit": role_hit}
 
 
 def _to_history(conn, race, runners):

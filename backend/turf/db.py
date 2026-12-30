@@ -166,14 +166,23 @@ def rows(conn, sql, args=()):
     return [dict(r) for r in conn.execute(sql, args).fetchall()]
 
 
+_FIGES_FICHIER = pathlib.Path(__file__).with_name("reglages_figes.json")
+CLES_FIGEES = ("weights", "temperature", "market_alpha", "gbm_alpha")
+
+
 def get_state(conn, disc, key, default=None):
     import json
+    if not config.APPRENTISSAGE_AUTO and key in CLES_FIGEES:          # la base ne peut plus changer le moteur
+        fige = json.loads(_FIGES_FICHIER.read_text())["disciplines"].get(disc, {})
+        return fige.get(key, default)
     r = conn.execute("SELECT value FROM model_state WHERE discipline=? AND key=?", (disc, key)).fetchone()
     return json.loads(r["value"]) if r else default
 
 
 def set_state(conn, disc, key, value):
     import json
+    if not config.APPRENTISSAGE_AUTO and key in CLES_FIGEES:
+        return
     conn.execute("INSERT OR REPLACE INTO model_state VALUES(?,?,?)", (disc, key, json.dumps(value)))
 
 

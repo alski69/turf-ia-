@@ -3,6 +3,7 @@ from __future__ import annotations
 import gzip, pickle, math
 import numpy as np
 from sklearn.ensemble import HistGradientBoostingClassifier
+from . import config
 from . import db
 from .engine import MODEL_DIR, feature_names, get_weights, get_T, gbm_matrix, softmax, _cache
 from .features import build_raw, standardize, race_inputs
@@ -34,6 +35,8 @@ def _winner_ll(P, Y):
 
 
 def train(conn, disc):
+    if not config.APPRENTISSAGE_AUTO:
+        return {"discipline": disc, "trained": False, "reason": "réglages figés"}
     X, y, Z = dataset(conn, disc)
     n = len(X)
     if n < MIN_RACES:

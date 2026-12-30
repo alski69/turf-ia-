@@ -13,6 +13,7 @@ from __future__ import annotations
 import datetime as dt, math
 from collections import defaultdict
 import numpy as np
+from . import config
 from . import db
 
 GRID = [i / 10 for i in range(11)]
@@ -190,6 +191,7 @@ def _best_alpha(rs):
 
 
 def learn_market_alpha(conn, apply=True, today=None):
+    apply = apply and config.APPRENTISSAGE_AUTO                       # figé : on mesure au plus, on n'applique rien
     """alpha = poids du modèle (1 = modèle seul, 0 = marché pur). Garde-fous :
     - discipline < 40 courses cotées : pas de mélange appris (alpha = 1), on n'emprunte pas l'ensemble ;
     - gain de log-loss > 0,01 ET borne basse de l'IC95 % > 0, sinon alpha vise 1 ;

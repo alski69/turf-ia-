@@ -7,6 +7,14 @@ from turf.collect import pmu
 FX = pathlib.Path(__file__).parent / "fixtures"
 
 
+@pytest.fixture(autouse=True)
+def apprentissage_ouvert(monkeypatch):
+    """Les anciens tests vérifient la mécanique d'apprentissage (utile sur une branche d'essai). La production est figée :
+    voir les tests « gel » en fin de fichier, qui remettent le réglage réel."""
+    from turf import config
+    monkeypatch.setattr(config, "APPRENTISSAGE_AUTO", True)
+
+
 @pytest.fixture()
 def conn(tmp_path, monkeypatch):
     monkeypatch.setattr(engine, "MODEL_DIR", tmp_path / "models")
@@ -1733,3 +1741,43 @@ def test_prudence_seulement_au_trot(conn, disc):
         assert top["p_place"] < top["p_top3"]
     else:
         assert top["p_place"] == top["p_top3"]
+
+
+# ------------------------------------------------------------ gel : le moteur ne se modifie plus
+def test_gel_en_production():
+    import re
+    src = (pathlib.Path(__file__).resolve().parents[1] / "turf" / "config.py").read_text()
+    assert re.search(r"^APPRENTISSAGE_AUTO = False$", src, re.M)
+
+
+def test_gel_base_sans_effet(conn, monkeypatch):
+    from turf import config, backtest
+    monkeypatch.setattr(config, "APPRENTISSAGE_AUTO", True)
+    db.set_state(conn, "ATTELE", "weights", {"form": 9.9}); db.set_state(conn, "ATTELE", "temperature", 7.0)
+    db.set_state(conn, "ATTELE", "market_alpha", 0.0); db.set_state(conn, "ATTELE", "gbm_alpha", 0.7)
+    avant = [tuple(r) for r in conn.execute("SELECT * FROM model_state ORDER BY 1, 2")]
+    monkeypatch.setattr(config, "APPRENTISSAGE_AUTO", False)
+    fige = json.loads((pathlib.Path(db.__file__).with_name("reglages_figes.json")).read_text())["disciplines"]["ATTELE"]
+    assert engine.get_weights(conn, "ATTELE")["form"] == fige["weights"]["form"] != 9.9
+    assert engine.get_T(conn, "ATTELE") == fige["temperature"]
+    assert db.get_state(conn, "ATTELE", "market_alpha", 1.0) == fige["market_alpha"]
+    for d in ("PLAT", "ATTELE"):
+        db.set_state(conn, d, "weights", {}); db.set_state(conn, d, "temperature", 1.0)
+        assert feedback.recalibrate_temperature(conn, d)["fige"] and feedback.guard_weights(conn, d)["fige"]
+        assert not training.train(conn, d)["trained"]
+    backtest.learn_market_alpha(conn)
+    assert [tuple(r) for r in conn.execute("SELECT * FROM model_state ORDER BY 1, 2")] == avant
+
+
+def test_gel_arrivee_ne_change_rien(conn, monkeypatch):
+    from turf import config
+    monkeypatch.setattr(config, "APPRENTISSAGE_AUTO", False)
+    db.upsert(conn, "races", {"race_id": "r", "date": "2026-12-20", "hippodrome": "PAU", "discipline": "PLAT", "distance": 2000})
+    for i in range(1, 9):
+        db.upsert(conn, "runners", {"race_id": "r", "num": i, "horse_key": f"H{i}", "name": f"H{i}", "status": "PARTANT", "odds": 1.5 + i})
+    engine.analyse_race(conn, "r", use_gbm=False)
+    conn.execute("UPDATE runners SET finish_pos = 9 - num")
+    poids = engine.get_weights(conn, "PLAT")
+    assert feedback.settle_race(conn, "r")["scored"]                     # le bilan de la course est toujours mesuré
+    assert engine.get_weights(conn, "PLAT") == poids
+    assert conn.execute("SELECT COUNT(*) FROM model_state").fetchone()[0] == 0

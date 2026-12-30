@@ -7,6 +7,9 @@ EXPORT_DIR = pathlib.Path(os.environ.get("TURF_EXPORT", ROOT / "web" / "data"))
 PMU_BASE = os.environ.get("PMU_BASE", "https://online.turfinfo.api.pmu.fr/rest/client/7")
 DISCIPLINES = ("PLAT", "ATTELE", "MONTE", "OBSTACLE")
 TROT = ("ATTELE", "MONTE")
+# GEL (demande du 30/12/2026) : le modèle ne modifie plus ses règles. Les réglages en service sont lus dans
+# turf/reglages_figes.json. Ne repasser à True que sur une branche d'essai, jamais sur la version en ligne sans accord écrit.
+APPRENTISSAGE_AUTO = False
 
 _DISC = {"PLAT": "PLAT", "ATTELE": "ATTELE", "MONTE": "MONTE", "TROTATTELE": "ATTELE", "TROTMONTE": "MONTE",
          "HAIE": "OBSTACLE", "HAIES": "OBSTACLE", "STEEPLE": "OBSTACLE", "STEEPLECHASE": "OBSTACLE",

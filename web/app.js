@@ -864,9 +864,9 @@ function learningCards() {
   const L = state.learning;
   if (!L || !Object.keys(L.disciplines || {}).length) return "";
   const ev = (L.events || []).slice(-3).map(e => `<p class="mut">⚠️ ${esc(e.date)} — ${esc(e.text)}</p>`).join("");
-  return `<h2>Auto-apprentissage</h2>` + ev + Object.values(L.disciplines).map(d => `<div class="card">
+  return `<h2>${L.fige ? "Réglages figés" : "Auto-apprentissage"}</h2>` + (L.fige ? '<p class="mut">Le modèle ne modifie plus ses règles de lui-même. Tout changement est testé à part, puis validé à la main.</p>' : "") + ev + Object.values(L.disciplines).map(d => `<div class="card">
     <div class="row"><b>${esc(d.label)}</b><span class="sp"></span></div>
-    <details><summary>Corrections appliquées (${d.corrections.length})</summary>${d.corrections.map(c => `<p class="mut">${esc(c.text)}</p>`).join("") || '<p class="mut">Aucune correction notable pour l\'instant.</p>'}</details>
+    <details><summary>${L.fige ? "Écarts avec les réglages de départ" : "Corrections appliquées"} (${d.corrections.length})</summary>${d.corrections.map(c => `<p class="mut">${esc(c.text)}</p>`).join("") || '<p class="mut">Aucune correction notable pour l\'instant.</p>'}</details>
     <details><summary>Causes d'erreur</summary>${d.error_causes.map(c => `<p class="mut">${c.n} × ${esc(causeTxt(c.tags))}</p>`).join("")}</details>
   </div>`).join("");
 }

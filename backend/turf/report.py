@@ -1,6 +1,7 @@
 """Journal d'auto-apprentissage lisible : tendance, comparaison à la base experte, corrections appliquées, erreurs marquantes."""
 from __future__ import annotations
 import json
+from . import config
 from . import db, config
 from .disciplines import SPECS, LABELS
 from .engine import feature_names, get_weights, DEFAULT_T
@@ -71,4 +72,5 @@ def build(conn):
             "corrections": corrections, "error_causes": causes, "notable_errors": misses,
             "updates": db.get_state(conn, disc, "n_updates", 0), "temperature": db.get_state(conn, disc, "temperature", DEFAULT_T),
             "gbm_alpha": db.get_state(conn, disc, "gbm_alpha", 0.0)}
+    out["fige"] = not config.APPRENTISSAGE_AUTO
     return out

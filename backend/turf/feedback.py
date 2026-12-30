@@ -2,6 +2,7 @@
 from __future__ import annotations
 import json, math, re, unicodedata
 import numpy as np
+from . import config
 from . import db
 from .disciplines import SPECS
 from .engine import feature_names, get_weights, get_T, softmax, DEFAULT_T
@@ -102,7 +103,7 @@ def settle_race(conn, race_id):
 
     # --- mise à jour listwise des poids sur le lot « nettoyé » des incidents ---
     clean = [k for k in preds if k not in excused]
-    if winner["num"] in clean and len(clean) >= 3:
+    if config.APPRENTISSAGE_AUTO and winner["num"] in clean and len(clean) >= 3:
         Z = np.array([[json.loads(preds[k]["z_json"]).get(f, 0.0) for f in names] for k in clean])
         W = get_weights(conn, disc); w0 = SPECS[disc]["weights"]
         wv = np.array([W[f] for f in names]); T = get_T(conn, disc)
@@ -160,6 +161,8 @@ def _to_history(conn, race, runners):
 
 def recalibrate_temperature(conn, disc, last=400):
     """Cherche la température qui minimise la log-loss du vainqueur sur les dernières courses."""
+    if not config.APPRENTISSAGE_AUTO:
+        return {"discipline": disc, "fige": True}
     names = feature_names(disc)
     ids = db.rows(conn, """SELECT race_id FROM race_metrics WHERE discipline=? ORDER BY date DESC LIMIT ?""", (disc, last))
     data = []
@@ -185,6 +188,8 @@ GUARD_MIN_RACES, GUARD_MARGIN = 80, 0.03
 def guard_weights(conn, disc, last=200):
     """Garde-fou : compare la heuristique APPRISE (scores réellement émis avant chaque course, donc hors-échantillon)
     à la heuristique EXPERTE de départ rejouée sur les mêmes courses. Si l'apprentissage fait pire, retour aux poids experts."""
+    if not config.APPRENTISSAGE_AUTO:
+        return {"discipline": disc, "fige": True}
     names = feature_names(disc)
     w0 = np.array([SPECS[disc]["weights"][f] for f in names])
     T = get_T(conn, disc)

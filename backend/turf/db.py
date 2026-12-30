@@ -1,5 +1,6 @@
 import json, sqlite3, pathlib, re, unicodedata
 from . import config
+from .collect.surfaces import surface_code
 
 SCHEMA = pathlib.Path(__file__).with_name("schema.sql")
 
@@ -32,6 +33,17 @@ def _migrate(conn):
         conn.execute("ALTER TABLE hist_races ADD COLUMN mixed INTEGER")   # 1 = plusieurs courses rangées ensemble par erreur : jamais de lignes
     if "odds_at" not in {r["name"] for r in conn.execute("PRAGMA table_info(races)")}:
         conn.execute("ALTER TABLE races ADD COLUMN odds_at TEXT")         # heure (UTC) du dernier relevé des cotes de la course
+    for t in ("races", "hist_races"):                                 # code de surface unique, rempli une fois pour l'existant
+        if "surface" not in {r["name"] for r in conn.execute(f"PRAGMA table_info({t})")}:
+            conn.execute(f"ALTER TABLE {t} ADD COLUMN surface TEXT")
+            for g, tt, d in conn.execute(f"SELECT DISTINCT going, track_type, discipline FROM {t}").fetchall():
+                conn.execute(f"UPDATE {t} SET surface=? WHERE going IS ? AND track_type IS ? AND discipline IS ?",
+                             (surface_code(g, tt, d), g, tt, d))
+            conn.commit()
+    cols = {r["name"] for r in conn.execute("PRAGMA table_info(predictions)")}
+    for c, typ in (("p_place", "REAL"), ("places", "INTEGER")):
+        if c not in cols:
+            conn.execute(f"ALTER TABLE predictions ADD COLUMN {c} {typ}")
     # noms connus via nos propres partants (les autres seront renseignés à la prochaine collecte)
     conn.execute("""UPDATE hist_results SET name=(SELECT r.name FROM runners r WHERE r.horse_key=hist_results.horse_key LIMIT 1)
                     WHERE name IS NULL""")

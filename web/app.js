@@ -458,10 +458,12 @@ function withMyFav(r, favs) {
     return Math.pow(m[i] + 1e-9, a) * Math.pow(q + 1e-9, 1 - a); });
   const sp = p.reduce((u, v) => u + v, 0); p = p.map(v => v / sp);
   // chance d'être dans les 3 premiers (calcul exact du même modèle que le moteur)
+  // moins de 8 partants : 2 places payées, on s'arrête aux 2 premiers
   const t3 = p.slice();
   p.forEach((pi, i) => p.forEach((pj, j) => {
     if (i === j) return;
     t3[j] += pi * pj / (1 - pi);
+    if (xs.length < 8) return;
     p.forEach((pk, k) => { if (k !== i && k !== j) t3[k] += pi * (pj / (1 - pi)) * (pk / Math.max(1e-12, 1 - pi - pj)); });
   }));
   return xs.map((x, i) => ({num: x.num, name: x.name, p: p[i],
@@ -472,6 +474,7 @@ function myFavResult(r, favs) {
   if (!res) return "";
   return `<b>Pronostic avec tes favoris (${favs.join(" · ")})</b>${res.slice(0, 6).map((x, i) => `<div class="pk"><span class="mut">${i + 1}.</span> <span class="num">${x.num}</span> <b>${esc(x.name)}</b>${favs.includes(x.num) ? " ⭐" : ""} <span class="mut">${x.confidence.toFixed(0)}%</span></div>`).join("")}`;
 }
+const placeTxt = x => x.places === 2 ? `Placé (2 premiers) ${pct(x.p_place || 0)}` : `Top3 ${pct(x.p_top3 || 0)}`;
 const favLabel = (n, favs) => favs.includes(n) ? `${n} (fav. ${favs.indexOf(n) + 1})` : `${n}`;
 // analyse de TES favoris (courses étrangères) : même tournoi que la méthode experte, rejoué sur le téléphone
 function myFavAnalysis(r, favs) {
@@ -620,7 +623,7 @@ async function detailImpl(id) {
         ${x.finish_pos ? `<span class="${x.finish_pos <= 3 ? "ok" : "mut"}">${x.finish_pos}ᵉ</span>` : ""}<span class="chev">›</span></div>
       <div class="mut">${esc(x.jockey || "")}${trainerRuns(x)} ${x.odds ? `<span class="cote">cote ${cote(x.odds)}</span>${trendIc(x.odds_trend)}` : coteZ(x)}${favTag(x)}</div>
       <div class="row" style="margin-top:4px"><span>Confiance <b>${(x.confidence || 0).toFixed(0)}%</b></span><span class="sp"></span>
-        <span class="mut">Vict. ${pct((x.p_pub ?? x.p_win) || 0)} · Top3 ${pct(x.p_top3 || 0)}</span></div>
+        <span class="mut">Vict. ${pct((x.p_pub ?? x.p_win) || 0)} · ${placeTxt(x)}</span></div>
       <div class="bar"><i style="width:${(100 * ((x.p_pub ?? x.p_win) || 0) / maxp).toFixed(0)}%"></i></div>
       ${x.shoe_change ? `<div>${shoeChange(x)}</div>` : ""}
       ${synHtml(x)}
@@ -678,7 +681,7 @@ function horseImpl(id, num) {
       <div class="mut">${esc(x.jockey || "")} ${x.odds ? `<span class="cote">cote ${cote(x.odds)}</span>${trendIc(x.odds_trend)}` : coteZ(x)}${favTag(x)}</div>
       ${synHtml(x)}${x.shoe_change ? `<div>${shoeChange(x)}</div>` : ""}
       <div class="row" style="margin-top:6px"><span>Confiance <b>${(x.confidence || 0).toFixed(0)}%</b></span><span class="sp"></span>
-        <span class="mut">Vict. ${pct((x.p_pub ?? x.p_win) || 0)} · Top3 ${pct(x.p_top3 || 0)}</span></div>
+        <span class="mut">Vict. ${pct((x.p_pub ?? x.p_win) || 0)} · ${placeTxt(x)}</span></div>
       <div class="bar"><i style="width:${(100 * ((x.p_pub ?? x.p_win) || 0) / maxp).toFixed(0)}%"></i></div>
       <div class="chips">${(x.pros || []).map(p => `<span>+ ${esc(p)}</span>`).join("")}${(x.cons || []).map(p => `<span class="neg">− ${esc(p)}</span>`).join("")}</div>
       ${x.post_mortem ? `<div class="mut">Analyse post-course : ${esc(x.post_mortem)}</div>` : ""}</div>
@@ -705,7 +708,7 @@ function bilan(app) {
     <tr><td>Chevaux du top 3 retrouvés / course</td><td>${m.avg_top3_hits}</td></tr>
     <tr><td>Auto-corrections de poids</td><td>${m.updates}</td></tr>
     <tr><td>Part du Gradient Boosting</td><td>${Math.round(m.gbm_alpha * 100)}%</td></tr></table></div>`).join("") +
-    `<div class="card"><b>Fiabilité de l'indice de confiance</b><div class="mut">Part réelle des chevaux classés dans les 3 premiers, par tranche d'indice.</div>
+    `<div class="card"><b>Fiabilité de l'indice de confiance</b><div class="mut">Part réelle des chevaux placés (2 premiers sous 8 partants, sinon 3), par tranche d'indice.</div>
     <table>${s.calibration.map(c => `<tr><td>${c.bin}–${c.bin + 10}%</td><td>${pct(c.hit)} réel</td><td class="mut">${c.n} chevaux</td></tr>`).join("")}</table></div>` +
     learningCards() +
     `<div class="card"><b>Causes d'erreur détectées</b><table>${s.error_causes.map(e => `<tr><td>${esc(e.tags)}</td><td>${e.n}</td></tr>`).join("")}</table></div>`;

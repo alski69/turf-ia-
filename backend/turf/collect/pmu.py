@@ -9,6 +9,7 @@ from requests.adapters import HTTPAdapter
 from urllib3.util.retry import Retry
 from .. import config, db, feedback
 from ..config import norm_discipline, horse_key, going_score
+from .surfaces import surface_code
 
 log = logging.getLogger("turf.pmu")
 SLEEP = 0.15
@@ -177,7 +178,7 @@ def parse_programme(js, date_iso):
                 "race_id": f"{date_iso.replace('-', '')}_R{rnum}_C{c.get('numOrdre') or c.get('numExterne')}",
                 "date": date_iso, "reunion": rnum, "course": c.get("numOrdre") or c.get("numExterne"),
                 "hippodrome": hippo, "country": country, "name": c.get("libelle"), "discipline": disc, "distance": c.get("distance"),
-                "track_type": c.get("typePiste"), "going": going, "going_score": going_score(going or c.get("typePiste")),
+                "track_type": c.get("typePiste"), "surface": surface_code(going, c.get("typePiste"), disc), "going": going, "going_score": going_score(going or c.get("typePiste")),
                 "corde": "GAUCHE" if "GAUCHE" in corde.upper() else "DROITE" if "DROITE" in corde.upper() else None,
                 "start_mode": ("AUTOSTART" if "AUTOSTART" in txt else "VOLTE") if disc == "ATTELE" else "NA",
                 "prize": c.get("montantPrix"), "nb_runners": c.get("nombreDeclaresPartants"),
@@ -248,7 +249,9 @@ def parse_perf(js, fallback_disc):
             out[sig] = ({"hist_id": hid, "date": date_iso, "hippodrome": hippo, "name": cc.get("nomPrix"),
                          "discipline": norm_discipline(cc.get("discipline")) or fallback_disc,
                          "distance": cc.get("distance"), "going": cc.get("etat") or cc.get("typePiste"),
-                         "track_type": cc.get("typePiste"), "field_size": len(parts) or None,
+                         "track_type": cc.get("typePiste"),
+                         "surface": surface_code(cc.get("etat"), cc.get("typePiste"), norm_discipline(cc.get("discipline")) or fallback_disc),
+                         "field_size": len(parts) or None,
                          "prize": cc.get("allocation")}, res)
     return list(out.values())
 

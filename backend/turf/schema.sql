@@ -11,6 +11,7 @@ CREATE TABLE IF NOT EXISTS races(
   prize INTEGER, nb_runners INTEGER, start_ts INTEGER,
   weather_json TEXT, conditions TEXT,
   status TEXT DEFAULT 'SCHEDULED',    -- SCHEDULED | SETTLED
+  surface TEXT,                       -- code unique : PSF | GAZON | SABLE | POUZZOLANE | CENDREE | INCONNUE (collect/surfaces.py)
   arrival_json TEXT,
   source TEXT);                       -- NULL/PMU | ZETURF (réunions absentes du PMU, programme seul)
 CREATE INDEX IF NOT EXISTS ix_races_date ON races(date, discipline);
@@ -37,7 +38,7 @@ CREATE INDEX IF NOT EXISTS ix_runners_horse ON runners(horse_key);
 CREATE TABLE IF NOT EXISTS hist_races(
   hist_id TEXT PRIMARY KEY, date TEXT, hippodrome TEXT, name TEXT,
   discipline TEXT, distance INTEGER, going TEXT, track_type TEXT,
-  field_size INTEGER, prize INTEGER);
+  field_size INTEGER, prize INTEGER, surface TEXT);
 CREATE INDEX IF NOT EXISTS ix_hr_date ON hist_races(date);
 CREATE TABLE IF NOT EXISTS hist_results(
   hist_id TEXT NOT NULL, horse_key TEXT NOT NULL,
@@ -51,7 +52,7 @@ CREATE INDEX IF NOT EXISTS ix_hres_horse ON hist_results(horse_key);
 
 CREATE TABLE IF NOT EXISTS predictions(
   race_id TEXT NOT NULL, num INTEGER NOT NULL, model_version TEXT,
-  p_win REAL, p_top3 REAL, confidence REAL, rank INTEGER, role TEXT,
+  p_win REAL, p_top3 REAL, p_place REAL, places INTEGER, confidence REAL, rank INTEGER, role TEXT,
   heur_score REAL, gbm_p REAL, z_json TEXT, reasons_json TEXT, created_at TEXT,
   PRIMARY KEY(race_id, num));
 

@@ -84,6 +84,19 @@ def top3_probs(p, seed, sims=6000):
     return np.bincount(order.ravel(), minlength=len(p)) / sims
 
 
+def places_payees(partants):
+    """Nombre de places payées : 2 pour une course de moins de 8 partants, 3 sinon."""
+    return 2 if partants < 8 else 3
+
+
+def top2_probs(p):
+    """Probabilité exacte d'arriver dans les 2 premiers (même modèle de Plackett-Luce que top3_probs)."""
+    p = np.asarray(p, float)
+    p = p / p.sum()
+    autres = p / np.maximum(1 - p, 1e-12)
+    return p + p * (autres.sum() - autres)
+
+
 def analyse_race(conn, race_id, store=True, use_gbm=True, mask_odds=False):
     """mask_odds : ignore les cotes (rejeu d'apprentissage et pronostics de la veille, où elles n'existent pas)."""
     race, runners = race_inputs(conn, race_id)
@@ -120,6 +133,8 @@ def analyse_race(conn, race_id, store=True, use_gbm=True, mask_odds=False):
         lp = m_alpha * np.log(p + 1e-9) + (1 - m_alpha) * np.log(pm + 1e-9)
         p = np.exp(lp - lp.max()); p /= p.sum()
     t3 = top3_probs(p, race_id)
+    places = places_payees(len(runners))
+    t_place = top2_probs(p) if places == 2 else t3        # chance d'être « placé » au sens des places payées
     order = np.argsort(-p)
     rank = {nums[i]: r + 1 for r, i in enumerate(order)}
     nrun = len(nums)
@@ -131,7 +146,7 @@ def analyse_race(conn, race_id, store=True, use_gbm=True, mask_odds=False):
     for i, r in enumerate(runners):
         n = r["num"]
         qn = min(1.0, quality[n] / 0.8)
-        conf = min(95.0, 100 * t3[i] * (0.55 + 0.45 * qn))
+        conf = min(95.0, 100 * t_place[i] * (0.55 + 0.45 * qn))
         value = p_model[i] / mkt[n] if n in mkt else None
         role = None
         if rank[n] <= 2 and p[i] >= 1.5 / nrun and bases < 2:
@@ -144,7 +159,7 @@ def analyse_race(conn, race_id, store=True, use_gbm=True, mask_odds=False):
         pos = [_shoe_lab(k, r) or LABELS.get(k, k) for c, k in contrib[:3] if c > 0.15]
         neg = [NEG_LABELS.get(k) or LABELS.get(k, k) for c, k in contrib[::-1][:2] if c < -0.25]
         out.append({"num": n, "name": r["name"], "jockey": r.get("jockey"), "odds": r.get("odds"),
-                    "p_win": float(p_model[i]), "p_pub": float(p[i]), "p_top3": float(t3[i]), "confidence": float(conf), "rank": rank[n],
+                    "p_win": float(p_model[i]), "p_pub": float(p[i]), "p_top3": float(t3[i]), "p_place": float(t_place[i]), "places": places, "confidence": float(conf), "rank": rank[n],
                     "role": role, "value": value, "heur": float(heur[i]),
                     "gbm_p": float(p_g[i]) if p_g is not None else None,
                     "pros": pos, "cons": neg, "z": z[n], "quality": quality[n]})
@@ -155,7 +170,7 @@ def analyse_race(conn, race_id, store=True, use_gbm=True, mask_odds=False):
         for d in out:
             db.upsert(conn, "predictions", {
                 "race_id": race_id, "num": d["num"], "model_version": version, "p_win": d["p_win"],
-                "p_pub": d["p_pub"], "p_top3": d["p_top3"], "confidence": d["confidence"], "rank": d["rank"], "role": d["role"],
+                "p_pub": d["p_pub"], "p_top3": d["p_top3"], "p_place": d["p_place"], "places": d["places"], "confidence": d["confidence"], "rank": d["rank"], "role": d["role"],
                 "heur_score": d["heur"], "gbm_p": d["gbm_p"], "z_json": json.dumps(d["z"]),
                 "reasons_json": json.dumps({"pros": d["pros"], "cons": d["cons"]}), "created_at": now})
         keep = [d["num"] for d in out]                       # devenu non-partant depuis le dernier calcul : retiré du pronostic gardé

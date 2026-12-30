@@ -159,7 +159,7 @@ def parse_horse(html, before=None):
             continue
         hid = f"{date_iso}|{hippo}|{distance}|{name.upper()}"
         out.append(({"hist_id": hid, "date": date_iso, "hippodrome": hippo, "name": name.upper(), "discipline": disc,
-                     "distance": distance, "going": None, "track_type": None,
+                     "distance": distance, "going": None, "track_type": None, "surface": "INCONNUE",
                      "field_size": int(nb.group(1)) if nb else len(rows), "prize": prize}, rows))
     return out
 

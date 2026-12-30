@@ -340,10 +340,10 @@ def export_stats(conn, out=None):
                      "temperature": db.get_state(conn, disc, "temperature", engine.DEFAULT_T),
                      "gbm_alpha": db.get_state(conn, disc, "gbm_alpha", 0.0)}
     bins = {}
-    for x in db.rows(conn, """SELECT p.race_id, p.confidence c, r.finish_pos f FROM predictions p
+    for x in db.rows(conn, """SELECT p.race_id, p.confidence c, r.finish_pos f, COALESCE(p.places, 3) k FROM predictions p
                               JOIN runners r USING(race_id,num) WHERE r.finish_pos IS NOT NULL"""):
         if x["race_id"] in real:
-            b = bins.setdefault(int(min(x["c"] or 0, 79.9) / 10) * 10, [0, 0]); b[0] += 1; b[1] += x["f"] <= 3
+            b = bins.setdefault(int(min(x["c"] or 0, 79.9) / 10) * 10, [0, 0]); b[0] += 1; b[1] += x["f"] <= x["k"]          # réussite = place payée (2 ou 3 selon le pronostic)
     cal = [{"bin": k, "n": v[0], "hit": v[1] / v[0]} for k, v in sorted(bins.items())]
     excl = db.bilan_excluded(conn)
     tags = [x for x in db.rows(conn, """SELECT pm.tags, pm.race_id FROM post_mortem pm WHERE pm.tags<>''""") if x["race_id"] not in excl]

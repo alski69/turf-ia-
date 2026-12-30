@@ -12,6 +12,7 @@ import requests
 from bs4 import BeautifulSoup
 from .. import db
 from ..config import horse_key, going_score
+from .surfaces import surface_code
 
 log = logging.getLogger("turf.zeturf")
 BASE = "https://www.zeturf.fr"
@@ -134,7 +135,7 @@ def parse_race(html, date_iso, reunion, course):
     arrival = [int(x) for x in re.findall(r"\d+", am.group(1))] if am else []
     meta = {"race_id": rid, "date": date_iso, "reunion": reunion, "course": course,
             "hippodrome": (_txt(hip) or "").upper(), "name": name, "discipline": disc, "distance": dist,
-            "track_type": None, "going": going, "going_score": going_score(going), "corde": None,
+            "track_type": None, "surface": surface_code(going, None, disc), "going": going, "going_score": going_score(going), "corde": None,
             "start_mode": "NA", "prize": prize, "nb_runners": len(runners),
             "start_ts": int(ts["data-timestamp"]) * 1000 if ts and ts.get("data-timestamp", "").isdigit() else None,
             "weather_json": None, "conditions": "", "status": "SCHEDULED", "source": "ZETURF"}
@@ -147,7 +148,7 @@ def to_history(conn, meta, runners):
     hid = f"{meta['date']}|{(meta['hippodrome'] or '').upper()}|{meta['distance']}|{meta['name']}"
     db.store_hist(conn, {"hist_id": hid, "date": meta["date"], "hippodrome": (meta["hippodrome"] or "").upper(),
                          "name": meta["name"], "discipline": meta["discipline"], "distance": meta["distance"], "going": meta["going"],
-                         "track_type": None, "field_size": len(runners), "prize": meta["prize"]},
+                         "track_type": None, "surface": surface_code(meta["going"], None, meta["discipline"]), "field_size": len(runners), "prize": meta["prize"]},
                   [{"horse_key": r["horse_key"], "place": r.get("finish_pos"), "code": "OK", "weight": r.get("weight"),
                     "rk": None, "margin": None, "name": r["name"]} for r in runners])
 

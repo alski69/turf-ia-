@@ -1636,3 +1636,57 @@ def test_vincennes_only_for_expert_lines():
     assert L.line_hippo({**r, "expert_lines": True}) == "PARIS-VINCENNES"
     assert L.line_hippo({**r, "discipline": "MONTE", "expert_lines": True}) == "PARIS-VINCENNES"
     assert L.line_hippo({"discipline": "ATTELE", "hippodrome": "ENGHIEN", "expert_lines": True}) is None
+
+
+# ------------------------------------------------------------ surfaces (code unique) et places payées
+@pytest.mark.parametrize("going,track,disc,code", [
+    ("PSF STANDARD", "GAZON", "PLAT", "PSF"),        # le type de piste de la source est faux : le libellé gagne
+    ("psf rapide", None, "PLAT", "PSF"), ("PSF", None, "PLAT", "PSF"), ("", "PSF", "PLAT", "PSF"),
+    ("Très souple", "HERBE", "OBSTACLE", "GAZON"), ("Bon-Souple", None, "PLAT", "GAZON"), ("", "HERBE", "PLAT", "GAZON"),
+    ("Bon", "POUZZOLANE", "ATTELE", "POUZZOLANE"), ("Bon", None, "ATTELE", "INCONNUE"), ("", "SABLE", "ATTELE", "SABLE"),
+    ("", "GAZON", "PLAT", "INCONNUE"), ("Standard", None, "PLAT", "INCONNUE"), ("", None, "PLAT", "INCONNUE"),
+    (None, None, None, "INCONNUE")])
+def test_surface_code(going, track, disc, code):
+    from turf.collect.surfaces import surface_code
+    assert surface_code(going, track, disc) == code
+
+
+def test_surface_collectee_et_migration(tmp_path):
+    import sqlite3
+    races = pmu.parse_programme(json.loads((FX / "programme.json").read_text()), "2026-12-05")
+    assert all(r["surface"] for r in races)
+    old = sqlite3.connect(tmp_path / "old.sqlite")                     # base d'avant la colonne
+    schema = db.SCHEMA.read_text().replace("field_size INTEGER, prize INTEGER, surface TEXT);", "field_size INTEGER, prize INTEGER);")
+    old.executescript(schema)
+    old.execute("INSERT INTO hist_races(hist_id,date,hippodrome,discipline,going,track_type) VALUES('a','2026-01-05','CHANTILLY','PLAT','PSF STANDARD','GAZON')")
+    old.execute("INSERT INTO hist_races(hist_id,date,hippodrome,discipline,going) VALUES('b','2026-01-05','DEAUVILLE','PLAT',NULL)")
+    old.commit(); old.close()
+    for _ in range(2):                                                 # deux ouvertures : migration sans effet la 2e fois
+        c = db.connect(tmp_path / "old.sqlite")
+        assert [tuple(r) for r in c.execute("SELECT hist_id, surface FROM hist_races ORDER BY 1")] == [("a", "PSF"), ("b", "INCONNUE")]
+        c.close()
+
+
+def test_places_payees_et_top2():
+    import itertools
+    assert [engine.places_payees(n) for n in (4, 7, 8, 16)] == [2, 2, 3, 3]
+    p = [0.4, 0.25, 0.15, 0.1, 0.1]
+    exact = [0.0] * len(p)
+    for i, j in itertools.permutations(range(len(p)), 2):              # vérification par énumération des deux premiers
+        pr = p[i] * p[j] / (1 - p[i])
+        exact[i] += pr; exact[j] += pr
+    assert engine.top2_probs(p) == pytest.approx(exact)
+    assert sum(engine.top2_probs(p)) == pytest.approx(2.0)
+
+
+@pytest.mark.parametrize("n,places", [(5, 2), (7, 2), (8, 3), (12, 3)])
+def test_analyse_places(conn, n, places):
+    db.upsert(conn, "races", {"race_id": "r", "date": "2026-12-20", "hippodrome": "PAU", "discipline": "PLAT", "distance": 2000})
+    for i in range(1, n + 1):
+        db.upsert(conn, "runners", {"race_id": "r", "num": i, "horse_key": f"H{i}", "name": f"H{i}", "status": "PARTANT", "odds": 1.5 + i})
+    res = engine.analyse_race(conn, "r", use_gbm=False)["runners"]
+    assert {x["places"] for x in res} == {places}
+    assert sum(x["p_place"] for x in res) == pytest.approx(places, abs=1e-6)
+    for x in res:
+        assert x["confidence"] <= min(95.0, 100 * x["p_place"]) + 1e-9
+    assert [r[0] for r in conn.execute("SELECT DISTINCT places FROM predictions")] == [places]

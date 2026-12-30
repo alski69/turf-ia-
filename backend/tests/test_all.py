@@ -1817,3 +1817,28 @@ def test_metrique_ex_aequo():
 def test_distance_et_faute(texte, faute):
     tags = feedback._diagnose({"discipline": "ATTELE", "going_score": None}, {"finish_code": "OK", "comment": texte}, {}, None)
     assert ("FAUTE_ALLURE" in tags) == faute
+
+
+# ------------------------------------------------------------ audit J : plus d'erreur avalée en silence
+def test_erreur_signalee_sans_bloquer(conn, monkeypatch, capsys, tmp_path):
+    from turf import alertes, outsider
+    alertes.COMPTE.clear()
+    db.upsert(conn, "races", {"race_id": "r", "date": "2026-12-20", "hippodrome": "PAU", "discipline": "PLAT", "distance": 2000})
+    for i in range(1, 9):
+        db.upsert(conn, "runners", {"race_id": "r", "num": i, "horse_key": f"H{i}", "name": f"H{i}", "status": "PARTANT", "odds": 1.5 + i})
+    def panne(*a, **k):
+        raise RuntimeError("panne fabriquée")
+    monkeypatch.setattr(outsider, "calibration", panne)
+    monkeypatch.setattr(outsider, "analyse", panne)
+    assert export.export_day(conn, "2026-12-20", out=tmp_path) == 1          # la publication continue
+    assert any("calib" in k for k in alertes.COMPTE) and any("outs" in k for k in alertes.COMPTE)
+    assert "::warning::" in capsys.readouterr().out and alertes.bilan()
+    alertes.COMPTE.clear()
+
+
+def test_aucune_exception_muette_dans_la_publication():
+    import re
+    src = (pathlib.Path(__file__).resolve().parents[1] / "turf" / "export.py").read_text().split("\n")
+    for i, l in enumerate(src):
+        if re.match(r"\s*except", l):
+            assert "alertes.signaler" in src[i + 1], f"ligne {i + 1}"

@@ -1,7 +1,7 @@
 """Export JSON statique consommé par la PWA (hébergée gratuitement sur GitHub Pages)."""
 from __future__ import annotations
 import json, os, pathlib, datetime as dt
-from . import db, engine, config, music, opportunity, expert, outsider, synthese, shoes, combos
+from . import alertes, db, engine, config, music, opportunity, expert, outsider, synthese, shoes, combos
 from .lines import compute_lines
 from .features import trainer_context, race_inputs
 
@@ -116,7 +116,8 @@ def export_day(conn, date_iso, out=None, predict=True, main=True, only=None, rec
     summary = []
     try:
         calib = outsider.calibration(conn, real_race_ids(conn))
-    except Exception:
+    except Exception as e:
+        alertes.signaler("export.export_day.calib", e)
         calib = {"base": {"n": 0}, "by_min": {}}
     for r in ids:
         rid = r["race_id"]
@@ -139,8 +140,8 @@ def export_day(conn, date_iso, out=None, predict=True, main=True, only=None, rec
             try:
                 from . import shadow
                 shadow.record(conn, res, rid)
-            except Exception:
-                pass
+            except Exception as e:
+                alertes.signaler("export.export_day.ombre", e)
         race = res["race"]
         actual = {x["num"]: x["finish_pos"] for x in db.rows(conn, "SELECT num, finish_pos FROM runners WHERE race_id=?", (rid,))}
         pm = {x["num"]: x["tags"] for x in db.rows(conn, "SELECT num, tags FROM post_mortem WHERE race_id=?", (rid,))}
@@ -190,6 +191,7 @@ def export_day(conn, date_iso, out=None, predict=True, main=True, only=None, rec
         try:
             opp = opportunity.analyse(conn, race, rrows, res["runners"], fav_lines)
         except Exception as e:                                    # jamais bloquant pour la publication
+            alertes.signaler("export.export_day.opp", e)
             opp = {"error": str(e)}
         try:                                                      # méthode experte : bloc séparé, lecture seule
             # à Vincennes, la méthode experte a ses propres lignes (Vincennes seul) ; le pronostic et les autres blocs ne changent pas
@@ -211,35 +213,42 @@ def export_day(conn, date_iso, out=None, predict=True, main=True, only=None, rec
                     crossed |= {c["num"] for c in (o.get("cross") or {}).values() if c.get("verdict") == "SUPERIEUR"}
             exp = expert.analyse(conn, erace, rrows, res["runners"], elines, better, crossed)
         except Exception as e:
+            alertes.signaler("export.export_day.exp", e)
             exp = {"error": str(e)}
         choice = None
         if race.get("source") == "ZETURF":                        # étranger : données pour l'analyse des favoris saisis à la main
             try:
                 choice = expert.choice_data(conn, race, rrows, res["runners"], line_data)
-            except Exception:
+            except Exception as e:
+                alertes.signaler("export.export_day.choice", e)
                 choice = None
         try:                                                      # outsiders : bloc séparé, lecture seule, taux MESURÉS sur nos courses réelles
             outs = outsider.analyse(race, res["runners"], zmap, info, fav_lines, calib)
         except Exception as e:
+            alertes.signaler("export.export_day.outs", e)
             outs = {"status": "error", "error": str(e)}
         try:                                                      # « À surveiller » (attelé) : information à part, lecture seule
             wat = outsider.watch(race, res["runners"], zmap, info)
         except Exception as e:
+            alertes.signaler("export.export_day.wat", e)
             wat = {"status": "error", "error": str(e)}
         try:                                                      # repères cheval × jockey × entraîneur × hippodrome : bloc séparé, lecture seule
             cmb = combos.analyse(conn, race, rrows, res["runners"])
         except Exception as e:
+            alertes.signaler("export.export_day.cmb", e)
             cmb = {"status": "error", "error": str(e)}
         ze = None
         if race.get("source") == "ZETURF" or not priced:          # hors PMU, ou PMU sans aucune cote : affichage seul, lues APRÈS tous les calculs, dans une table à part
             try:
                 from .collect import canalturf
                 ze = canalturf.latest(conn, rid)
-            except Exception:
+            except Exception as e:
+                alertes.signaler("export.export_day.ze", e)
                 ze = None
         try:                                                      # historique du pronostic : jamais bloquant
             history = pick_history(conn, rid, res, info, store and bool(start_ts)) if record else []
         except Exception as e:
+            alertes.signaler("export.export_day.historique", e)
             print({"pick_history": "indisponible", "error": str(e)})
             history = []
         meta = {k: race[k] for k in ("race_id", "date", "reunion", "course", "hippodrome", "name", "discipline", "distance",
@@ -280,11 +289,13 @@ def publish_day(conn, date_iso, out=None, predict=True):
     try:
         export_day(conn, prev, out=out, predict=False, main=(n == 0))     # jour cible vide (panne de collecte) : la veille reste la page d'accueil
     except Exception as e:                                        # la veille est un bonus : jamais bloquant
+        alertes.signaler("export.publish_day.11", e)
         print({"prev_day_export": "échec", "error": str(e)})
     for d in (date_iso, prev):
         try:
             export_bis(conn, d, out=out)
         except Exception as e:                                    # la bis retombe alors sur les données principales
+            alertes.signaler("export.publish_day.12", e)
             print({"bis_export": "échec", "error": str(e)})
     return n
 
@@ -319,8 +330,8 @@ def real_race_ids(conn):
         try:
             if r["start_ts"] and dt.datetime.fromisoformat(r["c"]).timestamp() * 1000 < r["start_ts"]:
                 ids.add(r["race_id"])
-        except Exception:
-            pass
+        except Exception as e:
+            alertes.signaler("export.real_race_ids.13", e)
     return ids
 
 
@@ -388,7 +399,8 @@ def export_memory(conn, out=None, days=90):
             try:
                 made = max(dt.datetime.fromisoformat(x["created_at"]).timestamp() for x in pr) * 1000
                 is_real = bool(r["start_ts"]) and made < r["start_ts"]
-            except Exception:
+            except Exception as e:
+                alertes.signaler("export.export_memory.is_real", e)
                 is_real = False
             r = {k: v for k, v in r.items() if k != "start_ts"}
             races.append({**r, "real": is_real, "picks": picks, "arrival": [{"pos": a["finish_pos"], "num": a["num"], "name": a["name"], "odds": a["odds"]} for a in arr],

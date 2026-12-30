@@ -2,6 +2,7 @@
 from __future__ import annotations
 import gzip, json, math, pickle, zlib, datetime as dt
 import numpy as np
+from . import alertes
 from . import config, db
 from .disciplines import SPECS, LABELS, NEG_LABELS
 from .features import build_raw, standardize, race_inputs, long_absent
@@ -60,6 +61,7 @@ def load_gbm(disc):
     # un GBM entraîné avec une autre liste de variables (ex. sans la cote) est ignoré jusqu'au prochain
     # entraînement : sinon il lirait les colonnes de travers. Le pronostic repose alors sur l'heuristique seule.
     if getattr(model, "n_features_in_", None) not in (None, len(gbm_names(disc)) + 3):
+        alertes.signaler("engine.load_gbm", ValueError(f"modèle {disc} incompatible, ignoré"))
         return None
     return model
 

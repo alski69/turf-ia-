@@ -2,7 +2,7 @@
 from __future__ import annotations
 import argparse, datetime as dt, json, logging, os, pathlib, sys, time
 from zoneinfo import ZoneInfo
-from . import db, config, engine, export, feedback, training
+from . import alertes, db, config, engine, export, feedback, training
 
 TODAY = lambda: dt.datetime.now(ZoneInfo("Europe/Paris")).date().isoformat()
 
@@ -293,6 +293,8 @@ def main(argv=None):
             synthetic.simulate(conn, disc, days=40, races_per_day=3, predict_from=30, start="2025-03-01", reunion=i)
         d = conn.execute("SELECT MAX(date) FROM races").fetchone()[0]
         print({"demo_date": d, "races": export.publish_day(conn, d, predict=False)}); export.export_stats(conn)
+
+    alertes.bilan()
 
 
 if __name__ == "__main__":
